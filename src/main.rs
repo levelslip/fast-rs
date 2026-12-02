@@ -16,16 +16,10 @@ fn run(options: &Options) -> Result<()> {
     display.status("Contacting Fast.com…");
     let data = discovery::discover(&agent, options.https, options.url_count)?;
     if display.is_live() {
-        display.status(&format!(
-            "ISP {} · Servers {}",
-            data.client.isp.as_deref().unwrap_or("unknown"),
-            output::servers(&data).join(" · ")
-        ));
+        let isp = data.client.isp.as_deref().unwrap_or("Fast.com");
+        display.status(&format!("Measuring idle latency · {isp}…"));
     }
     let (target, idle) = engine::unloaded(&agent, &data.targets)?;
-    if display.is_live() {
-        display.status(&format!("Unloaded latency {idle:.1} ms"));
-    }
     let mut phase = |direction: Direction| {
         let result = engine::measure(
             &agent,

@@ -17,7 +17,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const WINDOW: usize = 10;
 const INITIAL: usize = 2048;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     Download,
     Upload,
@@ -42,6 +42,9 @@ pub struct Progress {
     pub mbps: f64,
     pub loaded_ms: Option<f64>,
     pub workers: usize,
+    pub bytes: u64,
+    pub elapsed: Duration,
+    pub duration: Duration,
 }
 
 fn percentile(samples: &[f64], fraction: f64) -> Option<f64> {
@@ -227,24 +230,40 @@ pub fn measure(
         let spawn = |i| scope.spawn(move || worker(tx, direction, targets, i));
         let mut workers: Vec<_> = (0..options.connections.min(2)).map(spawn).collect();
         let probes = scope.spawn(|| loaded_probes(tx, &probe_url, send));
+        const FRAME: Duration = Duration::from_millis(100);
         let mut samples = Samples::default();
         let mut latencies = Vec::new();
         let mut previous = (0, start);
         let mut steady = None;
         let mut previous_ramp_rate = 0.;
+        let mut next_sample = start + TICK;
         let mut next_ramp = RAMP_STEP;
+        let mut rate = 0.;
         let (total, end) = loop {
-            thread::sleep(TICK.min(tx.time_left()));
+            thread::sleep(FRAME.min(tx.time_left()));
             let now = Instant::now().min(tx.deadline);
             let elapsed = now - start;
             let total = bytes.load(Relaxed);
-            let rate = samples.push(total - previous.0, now - previous.1);
-            previous = (total, now);
+            if now >= next_sample || now >= tx.deadline {
+                rate = samples.push(total - previous.0, now - previous.1);
+                previous = (total, now);
+                while next_sample <= now {
+                    next_sample += TICK;
+                }
+            }
+            let live_rate = if previous.1 == start {
+                mbps(total, elapsed)
+            } else {
+                rate
+            };
             latencies.extend(recv.try_iter());
             report(Progress {
-                mbps: rate,
-                workers: workers.iter().filter(|w| !w.is_finished()).count(),
+                mbps: live_rate,
                 loaded_ms: latencies.last().copied(),
+                workers: workers.iter().filter(|w| !w.is_finished()).count(),
+                bytes: total,
+                elapsed,
+                duration: options.duration,
             });
             if elapsed >= RAMP {
                 steady.get_or_insert((total, now));
@@ -257,12 +276,17 @@ pub fn measure(
             }
             if elapsed < RAMP && elapsed >= next_ramp {
                 next_ramp += RAMP_STEP;
-                if should_scale(rate, previous_ramp_rate, workers.len(), options.connections) {
+                if should_scale(
+                    live_rate,
+                    previous_ramp_rate,
+                    workers.len(),
+                    options.connections,
+                ) {
                     for i in workers.len()..(workers.len() * 2).min(options.connections) {
                         workers.push(spawn(i));
                     }
                 }
-                previous_ramp_rate = previous_ramp_rate.max(rate);
+                previous_ramp_rate = previous_ramp_rate.max(live_rate);
             }
         };
 

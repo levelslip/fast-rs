@@ -5,9 +5,100 @@ use crate::engine::{Direction, Phase, Progress};
 use serde::Serialize;
 use std::io::{self, IsTerminal, Write};
 
+const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const SPARKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+const BAR_WIDTH: usize = 12;
+const SPARK_LEN: usize = 8;
+
+pub fn format_bytes(bytes: u64) -> String {
+    if bytes < 1_000 {
+        format!("{bytes} B")
+    } else if bytes < 1_000_000 {
+        format!("{:.1} KB", bytes as f64 / 1_000.0)
+    } else if bytes < 1_000_000_000 {
+        format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+    } else {
+        format!("{:.2} GB", bytes as f64 / 1_000_000_000.0)
+    }
+}
+
+fn format_bar(ratio: f64, accent: &str) -> String {
+    let filled = (ratio.clamp(0.0, 1.0) * BAR_WIDTH as f64).round() as usize;
+    let mut bar = String::with_capacity(BAR_WIDTH * 4 + 16);
+    bar.push_str(accent);
+    if filled >= BAR_WIDTH {
+        for _ in 0..BAR_WIDTH {
+            bar.push('━');
+        }
+        bar.push_str("\x1b[0m");
+    } else {
+        for _ in 0..filled {
+            bar.push('━');
+        }
+        bar.push('╸');
+        bar.push_str("\x1b[0m\x1b[2m");
+        for _ in (filled + 1)..BAR_WIDTH {
+            bar.push('─');
+        }
+        bar.push_str("\x1b[0m");
+    }
+    bar
+}
+
+fn format_sparkline(history: &[f64]) -> String {
+    let slice = &history[history.len().saturating_sub(SPARK_LEN)..];
+    let max = slice.iter().copied().fold(0.0_f64, f64::max);
+    let mut out = String::with_capacity(SPARK_LEN * 3);
+    for _ in 0..SPARK_LEN.saturating_sub(slice.len()) {
+        out.push(' ');
+    }
+    for &v in slice {
+        let idx = if max <= 0.0 {
+            0
+        } else {
+            ((v / max) * (SPARKS.len() - 1) as f64).round() as usize
+        };
+        out.push(SPARKS[idx.min(SPARKS.len() - 1)]);
+    }
+    out
+}
+
+fn format_progress(
+    frame: usize,
+    direction: Direction,
+    value: &Progress,
+    history: &[f64],
+) -> String {
+    let accent = match direction {
+        Direction::Download => "\x1b[36m",
+        Direction::Upload => "\x1b[32m",
+    };
+    let spin = SPINNER[frame % SPINNER.len()];
+    let ratio = if value.duration.is_zero() {
+        0.0
+    } else {
+        value.elapsed.as_secs_f64() / value.duration.as_secs_f64()
+    };
+    let bar = format_bar(ratio, accent);
+    let spark = format_sparkline(history);
+    let ms = value
+        .loaded_ms
+        .map_or_else(|| "…".into(), |ms| format!("{ms:.1} ms"));
+    let transferred = format_bytes(value.bytes);
+    format!(
+        "{accent}{spin}\x1b[0m {:<8}  {bar}  {accent}{spark}\x1b[0m  \x1b[1m{:>6.2}\x1b[0m Mbps  \x1b[2m{ms} · {transferred} · {}w\x1b[0m",
+        direction.label(),
+        value.mbps,
+        value.workers
+    )
+}
+
 pub struct Display {
     live: bool,
+    dirty: bool,
     frame: usize,
+    history: Vec<f64>,
+    last_direction: Option<Direction>,
 }
 
 impl Display {
@@ -17,7 +108,10 @@ impl Display {
                 && !options.json
                 && io::stdout().is_terminal()
                 && io::stderr().is_terminal(),
+            dirty: false,
             frame: 0,
+            history: Vec::with_capacity(SPARK_LEN),
+            last_direction: None,
         }
     }
 
@@ -25,35 +119,48 @@ impl Display {
         self.live
     }
 
-    pub fn status(&self, message: &str) {
+    pub fn status(&mut self, message: &str) {
         if self.live {
-            eprintln!("{message}");
+            let spin = SPINNER[self.frame % SPINNER.len()];
+            self.frame += 1;
+            self.dirty = true;
+            eprint!("\r\x1b[2K\x1b[36m{spin}\x1b[0m {message}");
+            let _ = io::stderr().flush();
         }
     }
 
     pub fn progress(&mut self, direction: Direction, value: Progress) {
         if self.live {
-            let spinner = ["|", "/", "-", "\\"];
-            let ms = value
-                .loaded_ms
-                .map_or_else(|| "…".into(), |ms| format!("{ms:.1} ms"));
-            eprint!(
-                "\r\x1b[2K{} {}  {:.2} Mbps   loaded {}   {} workers",
-                spinner[self.frame % 4],
-                direction.label(),
-                value.mbps,
-                ms,
-                value.workers
-            );
-            let _ = io::stderr().flush();
+            if self.last_direction != Some(direction) {
+                self.history.clear();
+                self.last_direction = Some(direction);
+            }
+            if self.frame.is_multiple_of(2) || self.history.is_empty() {
+                if self.history.len() == SPARK_LEN {
+                    self.history.remove(0);
+                }
+                self.history.push(value.mbps);
+            }
+            let line = format_progress(self.frame, direction, &value, &self.history);
             self.frame += 1;
+            self.dirty = true;
+            eprint!("\r\x1b[2K{line}");
+            let _ = io::stderr().flush();
         }
     }
 
-    pub fn clear(&self) {
-        if self.live {
-            eprint!("\r\x1b[2K");
+    pub fn clear(&mut self) {
+        if self.live && self.dirty {
+            eprint!("\r\x1b[2K\x1b[0m");
+            let _ = io::stderr().flush();
+            self.dirty = false;
         }
+    }
+}
+
+impl Drop for Display {
+    fn drop(&mut self) {
+        self.clear();
     }
 }
 
@@ -126,8 +233,10 @@ impl<'a> Report<'a> {
             writeln!(out, "Idle      {:.1} ms", self.unloaded_latency_ms)?;
             writeln!(
                 out,
-                "Download  {:.2} Mbps   loaded {:.1} ms   {} bytes",
-                self.download_mbps, self.loaded_latency_ms, self.download_bytes
+                "Download  {:.2} Mbps   loaded {:.1} ms   {}",
+                self.download_mbps,
+                self.loaded_latency_ms,
+                format_bytes(self.download_bytes)
             )?;
             if let (Some(up), Some(ms), Some(bytes)) = (
                 self.upload_mbps,
@@ -136,7 +245,8 @@ impl<'a> Report<'a> {
             ) {
                 writeln!(
                     out,
-                    "Upload    {up:.2} Mbps   loaded {ms:.1} ms   {bytes} bytes"
+                    "Upload    {up:.2} Mbps   loaded {ms:.1} ms   {}",
+                    format_bytes(bytes)
                 )?;
             }
         }
@@ -179,5 +289,46 @@ mod tests {
         for key in ["upload_mbps", "upload_loaded_latency_ms", "upload_bytes"] {
             assert!(json[key].is_null());
         }
+    }
+
+    #[test]
+    fn formats_human_bytes_and_compact_progress_line() {
+        assert_eq!(format_bytes(100), "100 B");
+        assert_eq!(format_bytes(15_400), "15.4 KB");
+        assert_eq!(format_bytes(57_250_225), "57.3 MB");
+        assert_eq!(format_bytes(1_500_000_000), "1.50 GB");
+
+        let line = format_progress(
+            3,
+            Direction::Download,
+            &Progress {
+                mbps: 75.23,
+                loaded_ms: Some(21.2),
+                workers: 8,
+                bytes: 57_250_225,
+                elapsed: std::time::Duration::from_secs(7),
+                duration: std::time::Duration::from_secs(15),
+            },
+            &[12.0, 35.0, 58.0, 75.23],
+        );
+        let plain: String = {
+            let mut out = String::new();
+            let mut chars = line.chars();
+            while let Some(c) = chars.next() {
+                if c == '\x1b' {
+                    for esc in chars.by_ref() {
+                        if esc == 'm' {
+                            break;
+                        }
+                    }
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        };
+        assert!(plain.contains("Download") && plain.contains("75.23 Mbps"));
+        assert!(plain.contains("21.2 ms") && plain.contains("57.3 MB"));
+        assert!(plain.chars().count() < 80, "line too wide: {plain}");
     }
 }
