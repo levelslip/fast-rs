@@ -311,4 +311,48 @@ mod tests {
         assert_eq!(tx.bytes.load(Relaxed), 9);
         server.join().unwrap();
     }
+
+    #[test]
+    fn shutdown_interrupts_stalled_upload_without_waiting_timeout() {
+        use std::sync::mpsc;
+
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/speedtest", socket.local_addr().unwrap());
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (stop_tx, stop_rx) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = socket.accept().unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
+                line.clear();
+            }
+            let mut payload = [0; 1024];
+            reader.read_exact(&mut payload).unwrap();
+            let _ = ready_tx.send(());
+            let _ = stop_rx.recv();
+        });
+        let agent: Agent = Agent::config_builder().proxy(None).build().into();
+        let bytes = AtomicU64::new(0);
+        let running = AtomicBool::new(true);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let tx = Transfer {
+            agent: &agent,
+            bytes: &bytes,
+            running: &running,
+            deadline,
+        };
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| tx.upload(&url, 1024));
+            ready_rx.recv().unwrap();
+            let started = Instant::now();
+            running.store(false, Relaxed);
+            agent.clone().shutdown();
+            assert!(worker.join().unwrap().is_err());
+            assert!(started.elapsed() < Duration::from_secs(1));
+            assert_eq!(bytes.load(Relaxed), 0);
+        });
+        let _ = stop_tx.send(());
+        server.join().unwrap();
+    }
 }

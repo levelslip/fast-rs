@@ -213,7 +213,8 @@ fn loaded_probes(tx: &Transfer<'_>, url: &str, sender: mpsc::Sender<f64>) -> Res
                 let _ = sender.send(ms);
             }
             Ok(_) => (),
-            Err(e) => last_error = Some(e),
+            Err(e) if tx.active() => last_error = Some(e),
+            Err(_) => (),
         }
     }
     if !any && let Some(error) = last_error {
@@ -223,7 +224,7 @@ fn loaded_probes(tx: &Transfer<'_>, url: &str, sender: mpsc::Sender<f64>) -> Res
 }
 
 pub fn measure(
-    agent: &Agent,
+    agent: Agent,
     targets: &[Target],
     probe_target: usize,
     options: &Options,
@@ -234,7 +235,7 @@ pub fn measure(
     let bytes = AtomicU64::new(0);
     let running = AtomicBool::new(true);
     let tx = &Transfer {
-        agent,
+        agent: &agent,
         bytes: &bytes,
         running: &running,
         deadline: start + options.duration,
@@ -306,6 +307,9 @@ pub fn measure(
 
         running.store(false, Relaxed);
         probes.thread().unpark();
+        // Close active/idle phase sockets so blocked uploads abort immediately
+        // instead of waiting for TCP buffers and server ACKs to drain.
+        agent.clone().shutdown();
         let mut working = false;
         let mut last_error = None;
         for handle in workers {
@@ -442,9 +446,10 @@ mod tests {
                 ..Options::default()
             };
             let mut max_workers = 0;
+            let phase_agent: Agent = Agent::config_builder().proxy(None).build().into();
             let result = unloaded(&agent, &targets).and_then(|(target, _)| {
                 measure(
-                    &agent,
+                    phase_agent,
                     &targets,
                     target,
                     &options,

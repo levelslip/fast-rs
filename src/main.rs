@@ -13,7 +13,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 
 fn run(options: &Options) -> Result<()> {
     let mut display = output::Display::new(options);
-    let agent = http_client::agent(options.connections);
+    let agent = http_client::agent(1);
     display.status("Contacting Fast.com…");
     let data = discovery::discover(&agent, options.https, options.url_count)?;
     if display.is_live() {
@@ -28,7 +28,7 @@ fn run(options: &Options) -> Result<()> {
     }
     let mut phase = |direction: Direction| -> Result<engine::Phase> {
         let result = engine::measure(
-            &agent,
+            http_client::agent(options.connections),
             &data.targets,
             target,
             options,

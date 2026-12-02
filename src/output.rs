@@ -64,6 +64,17 @@ fn format_progress(
     )
 }
 
+fn format_live_frame(text: &str, hide_cursor: bool) -> String {
+    let cursor = if hide_cursor { "\x1b[?25l" } else { "" };
+    format!("\x1b[?2026h{cursor}\r{text}\x1b[K\x1b[?2026l")
+}
+
+fn write_stderr(bytes: &[u8]) {
+    let mut err = io::stderr().lock();
+    let _ = err.write_all(bytes);
+    let _ = err.flush();
+}
+
 pub struct Display {
     live: bool,
     dirty: bool,
@@ -90,13 +101,20 @@ impl Display {
         self.live
     }
 
+    fn draw(&mut self, text: &str) {
+        // Emit one atomic write overwriting from col 0 before erasing trailing cells
+        // so Windows Console/PowerShell never paints a blank line mid-frame.
+        let frame = format_live_frame(text, !self.dirty);
+        self.dirty = true;
+        write_stderr(frame.as_bytes());
+    }
+
     pub fn status(&mut self, message: &str) {
         if self.live {
             let spin = SPINNER[self.frame % SPINNER.len()];
             self.frame += 1;
-            self.dirty = true;
-            eprint!("\r\x1b[2K\x1b[36m{spin}\x1b[0m {message}");
-            let _ = io::stderr().flush();
+            let text = format!("\x1b[36m{spin}\x1b[0m {message}");
+            self.draw(&text);
         }
     }
 
@@ -114,16 +132,13 @@ impl Display {
             }
             let line = format_progress(self.frame, direction, &value, &self.history);
             self.frame += 1;
-            self.dirty = true;
-            eprint!("\r\x1b[2K{line}");
-            let _ = io::stderr().flush();
+            self.draw(&line);
         }
     }
 
     pub fn clear(&mut self) {
         if self.live && self.dirty {
-            eprint!("\r\x1b[2K\x1b[0m");
-            let _ = io::stderr().flush();
+            write_stderr(b"\x1b[?2026h\r\x1b[2K\x1b[0m\x1b[?25h\x1b[?2026l");
             self.dirty = false;
         }
     }
@@ -354,5 +369,10 @@ mod tests {
         assert!(plain.contains("21.2 ms") && plain.contains("57.3 MB"));
         assert!(plain.contains("7.0s") && plain.contains('█'));
         assert!(plain.chars().count() < 80, "line too wide: {plain}");
+
+        let first = format_live_frame("hello", true);
+        assert_eq!(first, "\x1b[?2026h\x1b[?25l\rhello\x1b[K\x1b[?2026l");
+        let next = format_live_frame("hi", false);
+        assert_eq!(next, "\x1b[?2026h\rhi\x1b[K\x1b[?2026l");
     }
 }
