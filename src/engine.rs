@@ -16,6 +16,8 @@ const MIN_TIME: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const WINDOW: usize = 10;
 const INITIAL: usize = 2048;
+// Keep upload ACKs frequent enough for rolling-rate early stop without counting buffered writes.
+const UPLOAD_MAX_SIZE: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -28,6 +30,20 @@ impl Direction {
         match self {
             Self::Download => "Download",
             Self::Upload => "Upload",
+        }
+    }
+
+    fn max_chunk(self) -> usize {
+        match self {
+            Self::Download => FULL_SIZE,
+            Self::Upload => UPLOAD_MAX_SIZE,
+        }
+    }
+
+    fn stable_cv(self) -> f64 {
+        match self {
+            Self::Download => 0.04,
+            Self::Upload => 0.08,
         }
     }
 }
@@ -84,7 +100,7 @@ pub fn unloaded(agent: &Agent, targets: &[Target]) -> Result<(usize, f64)> {
     .into())
 }
 
-fn next_size(size: usize, elapsed: Duration) -> usize {
+fn next_size(direction: Direction, size: usize, elapsed: Duration) -> usize {
     if size == INITIAL && elapsed < Duration::from_millis(300) {
         return 65536;
     }
@@ -92,7 +108,7 @@ fn next_size(size: usize, elapsed: Duration) -> usize {
         return size;
     }
     let factor = (0.6 / elapsed.as_secs_f64()).clamp(0.125, 8.);
-    ((size as f64 * factor) as usize).clamp(INITIAL, FULL_SIZE)
+    ((size as f64 * factor) as usize).clamp(INITIAL, direction.max_chunk())
 }
 
 fn should_scale(rate: f64, previous_peak: f64, workers: usize, max_workers: usize) -> bool {
@@ -113,7 +129,7 @@ fn worker(tx: &Transfer<'_>, direction: Direction, targets: &[Target], id: usize
         };
         match result {
             Ok(()) => {
-                size = next_size(size, start.elapsed());
+                size = next_size(direction, size, start.elapsed());
                 failures = 0;
             }
             Err(_) if !tx.active() => break,
@@ -165,7 +181,7 @@ impl Samples {
         rate
     }
 
-    fn stable(&self, elapsed: Duration) -> bool {
+    fn stable(&self, direction: Direction, elapsed: Duration) -> bool {
         if elapsed < MIN_TIME || self.averages.len() < WINDOW {
             return false;
         }
@@ -176,7 +192,7 @@ impl Samples {
             .map(|v| (v - mean).powi(2))
             .sum::<f64>()
             / WINDOW as f64;
-        mean > 0. && variance.sqrt() / mean < 0.04
+        mean > 0. && variance.sqrt() / mean < direction.stable_cv()
     }
 }
 
@@ -267,7 +283,7 @@ pub fn measure(
                 steady.get_or_insert((total, now));
             }
             if now >= tx.deadline
-                || samples.stable(elapsed)
+                || samples.stable(direction, elapsed)
                 || workers.iter().all(|w| w.is_finished())
             {
                 break (total, now);
@@ -349,18 +365,26 @@ mod tests {
         for _ in 0..10 {
             window.push(0, TICK);
         }
-        assert!(!window.stable(MIN_TIME));
+        assert!(!window.stable(Direction::Download, MIN_TIME));
         for _ in 0..20 {
             window.push(0, TICK);
         }
-        assert!(!window.stable(MIN_TIME));
+        assert!(!window.stable(Direction::Download, MIN_TIME));
         for _ in 0..20 {
             window.push(20000, TICK);
         }
-        assert!(!window.stable(MIN_TIME - TICK));
-        assert!(window.stable(MIN_TIME));
+        assert!(!window.stable(Direction::Download, MIN_TIME - TICK));
+        assert!(window.stable(Direction::Download, MIN_TIME));
         window.push(200000, TICK);
-        assert!(!window.stable(MIN_TIME));
+        assert!(!window.stable(Direction::Download, MIN_TIME));
+
+        // Upload tolerates slightly higher ACK-quantized variance than Download.
+        let mut upload_window = Samples::default();
+        for i in 0..20 {
+            let bytes = if i % 2 == 0 { 19_000 } else { 21_000 };
+            upload_window.push(bytes, TICK);
+        }
+        assert!(upload_window.stable(Direction::Upload, MIN_TIME));
     }
 
     #[test]
@@ -439,10 +463,17 @@ mod tests {
 
     #[test]
     fn chunk_adaptation_respects_bounds() {
-        assert_eq!(next_size(INITIAL, TICK), 65536);
-        assert_eq!(next_size(65536, TICK * 3), 65536);
-        assert_eq!(next_size(INITIAL, Duration::from_secs(5)), INITIAL);
-        assert_eq!(next_size(FULL_SIZE, TICK), FULL_SIZE);
+        assert_eq!(next_size(Direction::Download, INITIAL, TICK), 65536);
+        assert_eq!(next_size(Direction::Download, 65536, TICK * 3), 65536);
+        assert_eq!(
+            next_size(Direction::Download, INITIAL, Duration::from_secs(5)),
+            INITIAL
+        );
+        assert_eq!(next_size(Direction::Download, FULL_SIZE, TICK), FULL_SIZE);
+        assert_eq!(
+            next_size(Direction::Upload, FULL_SIZE, TICK),
+            UPLOAD_MAX_SIZE
+        );
     }
 
     #[test]

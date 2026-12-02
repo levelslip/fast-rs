@@ -3,6 +3,7 @@ mod discovery;
 mod engine;
 mod http_client;
 mod output;
+mod updater;
 
 use cli::{Command, Options};
 use engine::Direction;
@@ -49,6 +50,7 @@ fn run(options: &Options) -> Result<()> {
     if !display.is_live() {
         output::Report::new(&data, idle, download, upload).write(options, io::stdout().lock())?;
     }
+    updater::maybe_prompt_update(&agent, options);
     Ok(())
 }
 
@@ -56,6 +58,12 @@ fn main() -> ExitCode {
     match cli::parse(lexopt::Parser::from_env()) {
         Ok(Command::Help) => println!("{}", cli::HELP),
         Ok(Command::Version) => println!("fast-rs {}", env!("CARGO_PKG_VERSION")),
+        Ok(Command::Update) => {
+            if let Err(e) = updater::update_command() {
+                eprintln!("fast-rs: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
         Ok(Command::Run(options)) => {
             if let Err(e) = run(&options) {
                 eprintln!("fast-rs: {e}");

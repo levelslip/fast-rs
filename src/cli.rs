@@ -13,6 +13,8 @@ Usage: fast-rs [OPTIONS]
       --no-https         Request plain HTTP transfer targets
   -j, --json             Write one JSON object to stdout
   -q, --quiet            Print a single final summary
+      --update           Check for updates and install if available
+      --no-update-check  Skip checking for updates after a test
   -h, --help             Show help
   -V, --version          Show version";
 
@@ -25,6 +27,7 @@ pub struct Options {
     pub https: bool,
     pub json: bool,
     pub quiet: bool,
+    pub no_update_check: bool,
 }
 
 impl Default for Options {
@@ -37,6 +40,7 @@ impl Default for Options {
             https: true,
             json: false,
             quiet: false,
+            no_update_check: false,
         }
     }
 }
@@ -44,6 +48,7 @@ impl Default for Options {
 #[derive(Debug)]
 pub enum Command {
     Run(Options),
+    Update,
     Help,
     Version,
 }
@@ -78,6 +83,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("no-https") => options.https = false,
             Short('j') | Long("json") => options.json = true,
             Short('q') | Long("quiet") => options.quiet = true,
+            Long("update") => return Ok(Command::Update),
+            Long("no-update-check") => options.no_update_check = true,
             Short('h') | Long("help") => return Ok(Command::Help),
             Short('V') | Long("version") => return Ok(Command::Version),
             _ => return Err(arg.unexpected()),
@@ -98,11 +105,16 @@ mod tests {
             "-c1",
             "--url-count=2",
             "--no-https",
+            "--no-update-check",
         ]))
         .unwrap() else {
             panic!()
         };
-        assert!(opts.json && opts.quiet && opts.upload && !opts.https);
+        assert!(opts.json && opts.quiet && opts.upload && !opts.https && opts.no_update_check);
+        assert!(matches!(
+            parse(lexopt::Parser::from_args(["--update"])).unwrap(),
+            Command::Update
+        ));
         assert_eq!(
             (opts.duration.as_secs(), opts.connections, opts.url_count),
             (5, 1, 2)

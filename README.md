@@ -16,6 +16,8 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/levelslip/fast-rs/relea
 
 ### Windows (PowerShell)
 
+Works on both Windows `x86_64` and Windows `ARM64` (`aarch64`):
+
 ```powershell
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/levelslip/fast-rs/releases/latest/download/fast-rs-installer.ps1 | iex"
 ```
@@ -29,6 +31,18 @@ Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64` glibc/musl, `
 ```sh
 cargo install --git https://github.com/levelslip/fast-rs --locked
 ```
+
+### Updating
+
+On interactive terminal runs, `fast-rs` checks GitHub Releases once every 24 hours after a completed test and prompts before updating (`Update now? [y/N]`). Disable automatic checks with `--no-update-check` or `FAST_RS_NO_UPDATE_CHECK=1`.
+
+Check for an update manually without running a speed test:
+
+```sh
+fast-rs --update
+```
+
+Shell and PowerShell installations include `fast-rs-update` alongside `fast-rs`. You can also update anytime by re-running the installation command above.
 
 ## Usage
 
@@ -80,13 +94,15 @@ fast-rs --upload --quiet
 | `--no-https` | Request HTTP transfer targets. Server discovery uses HTTPS. |
 | `-j, --json` | Write one JSON object to standard output. |
 | `-q, --quiet` | Print a one-line summary. Combining this option with `--json` produces JSON. |
+| `--update` | Check for updates and prompt to install the latest release. |
+| `--no-update-check` | Skip the automatic update check after an interactive test. |
 | `-h, --help`, `-V, --version` | Show help or print the version. |
 
 Live progress appears on standard error when both standard output and standard error are connected to a terminal. Diagnostics go to standard error. Exit codes are `0` for success, `1` for a failed measurement, and `2` for invalid arguments.
 
 ## Reading the results
 
-- **Speed.** `download_mbps` and `upload_mbps` report decimal megabits per second during the steady phase, after a three-second ramp. The live display averages roughly two seconds of samples. A phase can finish after five seconds if the coefficient of variation across recent window averages falls below 4%.
+- **Speed.** `download_mbps` and `upload_mbps` report decimal megabits per second during the steady phase, after a three-second ramp. The live display averages roughly two seconds of samples. A phase can finish after five seconds if the coefficient of variation across recent window averages falls below 4% (8% for upload).
 - **Latency.** `unloaded_latency_ms` is the 10th percentile of the time to receive probe response headers while idle. `loaded_latency_ms` and `upload_loaded_latency_ms` are the 75th percentiles during download and upload. All three use the same probe target. Network variation can produce a lower loaded reading than the idle reading.
 - **Data transferred.** `download_bytes` counts payload bytes read throughout the phase, including the ramp. `upload_bytes` counts payloads acknowledged by the server during the phase. An upload still in flight at the end can consume additional bandwidth.
 - **Client and servers.** `client` contains metadata reported by Fast.com, including the public IP address. `servers` lists the locations of the targets returned by the API. Upload fields are `null` when the upload test is skipped.

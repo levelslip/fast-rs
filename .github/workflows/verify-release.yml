@@ -35,6 +35,7 @@ jobs:
           curl --proto '=https' --tlsv1.2 -LsSf "https://github.com/levelslip/fast-rs/releases/download/${TAG}/fast-rs-installer.sh" | sh
           "${CARGO_HOME}/bin/fast-rs" --version
           "${CARGO_HOME}/bin/fast-rs" --help
+          test -x "${CARGO_HOME}/bin/fast-rs-update"
       - name: Install and verify (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -49,5 +50,9 @@ jobs:
             throw "Expected $binDir in HKCU\Environment\Path, got: $($regPath -join ';')"
           }
           $exe = Join-Path $binDir 'fast-rs.exe'
+          $updater = Join-Path $binDir 'fast-rs-update.exe'
+          if (-not (Test-Path $updater)) {
+            throw "Expected $updater to be installed"
+          }
           & $exe --version
           & $exe --help
