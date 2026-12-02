@@ -1,0 +1,24 @@
+{
+	"files": {
+		"includes": [
+			"docs/src/**",
+			"docs/svelte.config.js",
+			"docs/vite.config.js",
+			"docs/package.json",
+			"biome.json",
+			"!!**/.svelte-kit",
+			"!!**/build",
+			"!!**/node_modules"
+		]
+	},
+	"html": {
+		"experimentalFullSupportEnabled": true
+	},
+	"formatter": {
+		"enabled": true,
+		"indentStyle": "tab"
+	},
+	"linter": {
+		"enabled": true
+	}
+}

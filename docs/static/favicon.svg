@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>fast-rs</title>
+  <rect width="64" height="64" rx="14" fill="#090d12"/>
+  <rect x="2" y="2" width="60" height="60" rx="12" stroke="#1f2c3a" stroke-width="2"/>
+  <rect x="14" y="38" width="7" height="12" rx="2" fill="#2dd4bf" opacity="0.45"/>
+  <rect x="24" y="30" width="7" height="20" rx="2" fill="#2dd4bf" opacity="0.72"/>
+  <rect x="34" y="22" width="7" height="28" rx="2" fill="#2dd4bf"/>
+  <rect x="44" y="14" width="7" height="36" rx="2" fill="#f74c00"/>
+</svg>
