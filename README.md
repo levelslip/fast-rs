@@ -22,7 +22,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/levelslip/fast-rs/
 
 ### Prebuilt archives & checksums
 
-Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64` glibc/musl, `aarch64` glibc), and Windows (`x86_64`), along with `sha256.sum` verification files, are available on the [Releases](https://github.com/levelslip/fast-rs/releases) page.
+Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64` glibc/musl, `aarch64` glibc), and Windows (`x86_64`, `aarch64`), along with `sha256.sum` verification files, are available on the [Releases](https://github.com/levelslip/fast-rs/releases) page.
 
 ### From source
 
