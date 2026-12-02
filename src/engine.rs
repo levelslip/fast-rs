@@ -44,7 +44,6 @@ pub struct Progress {
     pub workers: usize,
     pub bytes: u64,
     pub elapsed: Duration,
-    pub duration: Duration,
 }
 
 fn percentile(samples: &[f64], fraction: f64) -> Option<f64> {
@@ -263,7 +262,6 @@ pub fn measure(
                 workers: workers.iter().filter(|w| !w.is_finished()).count(),
                 bytes: total,
                 elapsed,
-                duration: options.duration,
             });
             if elapsed >= RAMP {
                 steady.get_or_insert((total, now));
