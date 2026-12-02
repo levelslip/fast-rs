@@ -1,15 +1,11 @@
-mod cli;
-mod discovery;
-mod engine;
-mod http_client;
-mod output;
-mod updater;
-
-use cli::{Command, Options};
-use engine::Direction;
+use fast_rs::{
+    Error, Result,
+    cli::{self, Command, Options},
+    discovery,
+    engine::{self, Direction},
+    http_client, output, updater,
+};
 use std::{io, process::ExitCode};
-
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 fn run(options: &Options) -> Result<()> {
     updater::cleanup_old_binary();
@@ -38,7 +34,8 @@ fn run(options: &Options) -> Result<()> {
             |sample| display.progress(direction, sample),
         );
         display.clear();
-        let phase_result = result.map_err(|e| format!("{}: {e}", direction.label()))?;
+        let phase_result =
+            result.map_err(|e| Error::Measurement(format!("{}: {e}", direction.label())))?;
         if display.is_live() {
             output::write_phase(direction, &phase_result, io::stdout().lock())?;
         }

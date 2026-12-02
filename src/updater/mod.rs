@@ -1,43 +1,28 @@
-use crate::Result;
+mod install;
+
+pub use install::{
+    LEGACY_UPDATER_BIN, TempFileGuard, backup_path_for, cleanup_legacy_files_in,
+    cleanup_old_binary, execute_installer_in_dir, fetch_script_to_temp, run_windows_replace_flow,
+};
+
 use crate::cli::Options;
+use crate::{Error, Result};
 use std::env;
 use std::fs;
-use std::io::{self, BufRead, IsTerminal, Read, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ureq::Agent;
 
 const RELEASES_LATEST_URL: &str = "https://github.com/levelslip/fast-rs/releases/latest";
-const RELEASES_DOWNLOAD_BASE: &str = "https://github.com/levelslip/fast-rs/releases/download";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
-const INSTALLER_TIMEOUT: Duration = Duration::from_secs(30);
-const INSTALLER_MAX_BYTES: u64 = 1024 * 1024;
 const CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const DISABLE_CHECK_ENV: &str = "FAST_RS_NO_UPDATE_CHECK";
 
-#[cfg(windows)]
-const LEGACY_UPDATER_BIN: &str = "fast-rs-update.exe";
-#[cfg(not(windows))]
-const LEGACY_UPDATER_BIN: &str = "fast-rs-update";
-
-#[cfg(windows)]
-const INSTALLER_ASSET: &str = "fast-rs-installer.ps1";
-#[cfg(not(windows))]
-const INSTALLER_ASSET: &str = "fast-rs-installer.sh";
-
 pub struct PendingCheck {
     rx: mpsc::Receiver<Option<String>>,
-}
-
-struct TempFileGuard(PathBuf);
-
-impl Drop for TempFileGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
 }
 
 fn parse_semver(version: &str) -> Option<(u64, u64, u64)> {
@@ -76,7 +61,7 @@ fn version_from_location(location: &str) -> Option<String> {
     Some(format!("{}.{}.{}", parsed.0, parsed.1, parsed.2))
 }
 
-fn fetch_latest_version_from(agent: &Agent, url: &str) -> Result<Option<String>> {
+pub fn fetch_latest_version_from(agent: &Agent, url: &str) -> Result<Option<String>> {
     let response = agent
         .head(url)
         .config()
@@ -99,10 +84,12 @@ fn fetch_latest_version_from(agent: &Agent, url: &str) -> Result<Option<String>>
     if status.is_success() || status.as_u16() == 404 {
         return Ok(None);
     }
-    Err(format!("update check returned HTTP {status}").into())
+    Err(Error::Update(format!(
+        "update check returned HTTP {status}"
+    )))
 }
 
-fn cache_file_path() -> Option<PathBuf> {
+pub(super) fn cache_file_path() -> Option<PathBuf> {
     #[cfg(windows)]
     let base = env::var_os("LOCALAPPDATA")
         .filter(|v| !v.is_empty())
@@ -113,24 +100,6 @@ fn cache_file_path() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")));
     base.map(|dir| dir.join("fast-rs").join("update-check"))
-}
-
-fn legacy_receipt_path() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let base = env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            env::var_os("LOCALAPPDATA")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-        });
-    #[cfg(not(windows))]
-    let base = env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
-    base.map(|dir| dir.join("fast-rs").join("fast-rs-receipt.json"))
 }
 
 fn is_cache_fresh(path: &Path, current_version: &str, now: SystemTime, ttl: Duration) -> bool {
@@ -159,13 +128,6 @@ fn write_cache_entry(path: &Path, current_version: &str, now: SystemTime) {
         let _ = fs::create_dir_all(parent);
     }
     let _ = fs::write(path, format!("{current_version}\n{secs}\n"));
-}
-
-fn remove_file_and_empty_parent(path: &Path) {
-    let _ = fs::remove_file(path);
-    if let Some(parent) = path.parent() {
-        let _ = fs::remove_dir(parent);
-    }
 }
 
 fn env_disables_check() -> bool {
@@ -198,117 +160,6 @@ fn prompt_confirm_with(
         line.trim().to_ascii_lowercase().as_str(),
         "y" | "yes"
     ))
-}
-
-fn fetch_script_to_temp(agent: &Agent, url: &str) -> Result<TempFileGuard> {
-    let mut response = agent
-        .get(url)
-        .config()
-        .timeout_global(Some(INSTALLER_TIMEOUT))
-        .build()
-        .call()?;
-    let mut bytes = Vec::new();
-    response
-        .body_mut()
-        .with_config()
-        .limit(INSTALLER_MAX_BYTES)
-        .reader()
-        .read_to_end(&mut bytes)?;
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let script_path = env::temp_dir().join(format!(
-        "fast-rs-update-{}-{nanos}-{}",
-        std::process::id(),
-        INSTALLER_ASSET
-    ));
-    fs::write(&script_path, &bytes)?;
-    Ok(TempFileGuard(script_path))
-}
-
-fn backup_path_for(exe_path: &Path) -> PathBuf {
-    let mut name = exe_path.as_os_str().to_os_string();
-    name.push(".old");
-    PathBuf::from(name)
-}
-
-fn cleanup_legacy_files_in(
-    install_dir: &Path,
-    receipt_path: Option<&Path>,
-    cache_path: Option<&Path>,
-) {
-    let _ = fs::remove_file(install_dir.join(LEGACY_UPDATER_BIN));
-    if let Some(receipt) = receipt_path {
-        remove_file_and_empty_parent(receipt);
-    }
-    if let Some(cache) = cache_path {
-        let _ = fs::remove_file(cache);
-    }
-}
-
-#[cfg(windows)]
-fn execute_installer(script: &Path, exe_path: &Path, install_dir: &Path) -> Result<()> {
-    let backup = backup_path_for(exe_path);
-    let _ = fs::remove_file(&backup);
-    fs::rename(exe_path, &backup)?;
-    let status = Command::new("powershell")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(script)
-        .env("FAST_RS_UNMANAGED_INSTALL", install_dir)
-        .status();
-    match status {
-        Ok(exit) if exit.success() && exe_path.is_file() => Ok(()),
-        Ok(exit) => {
-            if !exe_path.is_file() {
-                let _ = fs::rename(&backup, exe_path);
-            }
-            Err(format!("installer exited with status {exit}").into())
-        }
-        Err(e) => {
-            if !exe_path.is_file() {
-                let _ = fs::rename(&backup, exe_path);
-            }
-            Err(e.into())
-        }
-    }
-}
-
-#[cfg(not(windows))]
-fn execute_installer(script: &Path, _exe_path: &Path, install_dir: &Path) -> Result<()> {
-    let status = Command::new("sh")
-        .arg(script)
-        .env("FAST_RS_UNMANAGED_INSTALL", install_dir)
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("installer exited with status {status}").into())
-    }
-}
-
-fn run_installer(agent: &Agent, version: &str) -> Result<()> {
-    let exe_path = env::current_exe()?;
-    let install_dir = exe_path
-        .parent()
-        .ok_or("cannot determine executable directory")?;
-    let installer_url = format!("{RELEASES_DOWNLOAD_BASE}/v{version}/{INSTALLER_ASSET}");
-    let script = fetch_script_to_temp(agent, &installer_url)?;
-    execute_installer(&script.0, &exe_path, install_dir)?;
-    cleanup_legacy_files_in(
-        install_dir,
-        legacy_receipt_path().as_deref(),
-        cache_file_path().as_deref(),
-    );
-    Ok(())
-}
-
-/// Removes a stale `.old` binary left behind after a Windows self-update.
-pub fn cleanup_old_binary() {
-    if cfg!(windows)
-        && let Ok(exe_path) = env::current_exe()
-    {
-        let _ = fs::remove_file(backup_path_for(&exe_path));
-    }
 }
 
 /// Starts a background release check if interactive auto-check is active and cache expired.
@@ -356,7 +207,7 @@ impl PendingCheck {
             Ok(true)
         ) {
             drop((stdin, stderr));
-            if let Err(e) = run_installer(agent, &latest) {
+            if let Err(e) = install::run_installer(agent, &latest) {
                 eprintln!("fast-rs: update failed: {e}");
             }
         }
@@ -375,7 +226,7 @@ pub fn update_command() -> Result<()> {
     match latest.filter(|v| is_newer(v, current)) {
         Some(next) => {
             eprintln!("Updating fast-rs: v{current} -> v{next}…");
-            run_installer(&agent, &next)
+            install::run_installer(&agent, &next)
         }
         None => {
             eprintln!("fast-rs v{current} is already up to date.");
@@ -388,8 +239,6 @@ pub fn update_command() -> Result<()> {
 mod tests {
     use super::*;
     use std::io::Cursor;
-    use std::net::TcpListener;
-    use std::thread;
 
     #[test]
     fn parses_and_compares_semver() {
@@ -432,35 +281,6 @@ mod tests {
     }
 
     #[test]
-    fn fetches_latest_version_over_loopback() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/releases/latest", listener.local_addr().unwrap());
-        let server = thread::spawn(move || {
-            for response in [
-                "HTTP/1.1 302 Found\r\nLocation: https://github.com/levelslip/fast-rs/releases/tag/v0.2.0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                "HTTP/1.1 302 Found\r\nLocation: https://github.com/levelslip/fast-rs/releases\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            ] {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut reader = io::BufReader::new(&stream);
-                let mut line = String::new();
-                while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
-                    line.clear();
-                }
-                stream.write_all(response.as_bytes()).unwrap();
-            }
-        });
-        let agent = Agent::config_builder().proxy(None).build().into();
-        assert_eq!(
-            fetch_latest_version_from(&agent, &url).unwrap().as_deref(),
-            Some("0.2.0")
-        );
-        assert_eq!(fetch_latest_version_from(&agent, &url).unwrap(), None);
-        assert!(fetch_latest_version_from(&agent, &url).is_err());
-        server.join().unwrap();
-    }
-
-    #[test]
     fn cache_freshness_respects_ttl_and_version() {
         let dir = env::temp_dir().join(format!("fast-rs-test-{}", std::process::id()));
         let path = dir.join("update-check");
@@ -478,68 +298,6 @@ mod tests {
         assert!(!is_cache_fresh(&path, "0.1.4", now + CACHE_TTL, CACHE_TTL));
         fs::write(&path, "1000000\n").unwrap();
         assert!(!is_cache_fresh(&path, "0.1.4", now, CACHE_TTL));
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn fetches_script_and_cleans_legacy_updater_artifacts() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/installer", listener.local_addr().unwrap());
-        let script = "#!/bin/sh\nok\n";
-        let server = thread::spawn(move || {
-            let ok = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{script}",
-                script.len()
-            );
-            let not_found =
-                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            for response in [ok.as_str(), not_found] {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut reader = io::BufReader::new(&stream);
-                let mut line = String::new();
-                while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
-                    line.clear();
-                }
-                stream.write_all(response.as_bytes()).unwrap();
-            }
-        });
-        let agent = Agent::config_builder().proxy(None).build().into();
-        let guard = fetch_script_to_temp(&agent, &url).unwrap();
-        assert_eq!(fs::read_to_string(&guard.0).unwrap(), script);
-        let script_path = guard.0.clone();
-        drop(guard);
-        assert!(!script_path.exists());
-        assert!(fetch_script_to_temp(&agent, &url).is_err());
-        server.join().unwrap();
-
-        let dir = env::temp_dir().join(format!("fast-rs-clean-{}", std::process::id()));
-        let bin_dir = dir.join("bin");
-        let cfg_dir = dir.join("cfg");
-        let cache_dir = dir.join("cache");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&bin_dir).unwrap();
-        fs::create_dir_all(&cfg_dir).unwrap();
-        fs::create_dir_all(&cache_dir).unwrap();
-
-        let main_exe = bin_dir.join("fast-rs");
-        let legacy_updater = bin_dir.join(LEGACY_UPDATER_BIN);
-        let old_backup = backup_path_for(&main_exe);
-        let receipt = cfg_dir.join("fast-rs-receipt.json");
-        let cache = cache_dir.join("update-check");
-        fs::write(&main_exe, b"bin").unwrap();
-        fs::write(&legacy_updater, b"upd").unwrap();
-        fs::write(&old_backup, b"old").unwrap();
-        fs::write(&receipt, b"{}").unwrap();
-        fs::write(&cache, b"0.1.4\n1\n").unwrap();
-
-        cleanup_legacy_files_in(&bin_dir, Some(&receipt), Some(&cache));
-        assert!(main_exe.exists());
-        assert!(!legacy_updater.exists());
-        assert!(!receipt.exists());
-        assert!(!cfg_dir.exists());
-        assert!(!cache.exists());
-        let _ = fs::remove_file(&old_backup);
-        assert!(!old_backup.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

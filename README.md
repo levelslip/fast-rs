@@ -129,6 +129,17 @@ mise run build-release
 | `mise run size` | Build the release executable and print its size in bytes. |
 | `mise run smoke` | Run a live download and upload test with JSON output and a seven-second limit per phase. |
 
+### Architecture
+
+- `src/lib.rs` & `src/error.rs`: Crate root exports and structured `Error` / `Result` types.
+- `src/main.rs` & `src/cli.rs`: Binary entry point and `lexopt` CLI option parsing.
+- `src/discovery.rs`: Fast.com script/token extraction and target discovery.
+- `src/http_client.rs`: `ureq`/Rustls client configuration, bounded streaming download, and on-the-fly upload payload reader.
+- `src/engine/`: Adaptive worker ramping, rolling throughput/CV stability (`stats.rs`), and latency/transfer orchestration (`mod.rs`).
+- `src/output.rs`: Live ANSI terminal progress display, JSON report, and summary formatting.
+- `src/updater/`: Versioned 24h background update check (`mod.rs`) and on-demand official installer execution (`install.rs`).
+- `tests/`: Offline CLI binary tests (`cli.rs`), HTTP loopback tests (`loopback.rs`), and updater/install tests (`updater.rs`).
+
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## License
