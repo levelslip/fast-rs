@@ -1,6 +1,6 @@
 [package]
 name = "fast-rs"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 description = "Lightweight terminal speed test using Fast.com"
 license = "MIT"
