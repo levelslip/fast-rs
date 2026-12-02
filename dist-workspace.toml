@@ -16,7 +16,7 @@ install-path = "CARGO_HOME"
 # Where to host releases
 hosting = "github"
 # Whether to install an updater program
-install-updater = false
+install-updater = true
 # Skip running the release workflow on pull requests (ci.yml already runs dist-check on code changes)
 pr-run-mode = "skip"
 # GitHub Releases already provides source code archives
