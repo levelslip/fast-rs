@@ -6,7 +6,7 @@ const SITE: &str = "https://fast.com";
 const API: &str = "https://api.fast.com/netflix/speedtest/v2";
 pub const FULL_SIZE: usize = 25 * 1024 * 1024;
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub struct Location {
     pub city: Option<String>,
     pub country: Option<String>,
@@ -30,7 +30,7 @@ pub struct Client {
     pub location: Option<Location>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Target {
     pub url: String,
     pub location: Option<Location>,

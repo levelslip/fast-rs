@@ -3,6 +3,7 @@ use crate::cli::Options;
 use crate::discovery::{FULL_SIZE, Target};
 use crate::http_client::{BUFFER_SIZE, Transfer, probe};
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc;
 use std::thread;
@@ -115,7 +116,64 @@ fn should_scale(rate: f64, previous_peak: f64, workers: usize, max_workers: usiz
     workers < max_workers && (rate == 0.0 || rate > previous_peak * 1.04)
 }
 
-fn worker(tx: &Transfer<'_>, direction: Direction, targets: &[Target], id: usize) -> Result<()> {
+struct MeasureState {
+    agent: Agent,
+    targets: Vec<Target>,
+    bytes: AtomicU64,
+    running: AtomicBool,
+    deadline: Instant,
+}
+
+impl MeasureState {
+    fn transfer(&self) -> Transfer<'_> {
+        Transfer {
+            agent: &self.agent,
+            bytes: &self.bytes,
+            running: &self.running,
+            deadline: self.deadline,
+        }
+    }
+}
+
+#[derive(Default)]
+struct WorkerSummary {
+    finished: usize,
+    working: bool,
+    last_error: Option<Box<dyn std::error::Error + Send + Sync>>,
+}
+
+impl WorkerSummary {
+    fn record(&mut self, result: Result<()>) {
+        self.finished += 1;
+        match result {
+            Ok(()) => self.working = true,
+            Err(e) => self.last_error = Some(e),
+        }
+    }
+
+    fn drain_ready(&mut self, rx: &mpsc::Receiver<Result<()>>) {
+        while let Ok(res) = rx.try_recv() {
+            self.record(res);
+        }
+    }
+
+    fn wait_remaining(&mut self, rx: &mpsc::Receiver<Result<()>>, spawned: usize, until: Instant) {
+        while self.finished < spawned {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match rx.recv_timeout(left) {
+                Ok(res) => self.record(res),
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+fn worker(state: &MeasureState, direction: Direction, id: usize) -> Result<()> {
+    let tx = state.transfer();
+    let targets = &state.targets;
     let mut target = id % targets.len();
     let mut size = INITIAL;
     let mut failures = 0;
@@ -196,7 +254,8 @@ impl Samples {
     }
 }
 
-fn loaded_probes(tx: &Transfer<'_>, url: &str, sender: mpsc::Sender<f64>) -> Result<()> {
+fn loaded_probes(state: &MeasureState, url: &str, sender: mpsc::Sender<f64>) -> Result<()> {
+    let tx = state.transfer();
     let mut any = false;
     let mut last_error = None;
     let mut next = Instant::now() + TICK;
@@ -213,7 +272,8 @@ fn loaded_probes(tx: &Transfer<'_>, url: &str, sender: mpsc::Sender<f64>) -> Res
                 let _ = sender.send(ms);
             }
             Ok(_) => (),
-            Err(e) => last_error = Some(e),
+            Err(e) if tx.active() => last_error = Some(e),
+            Err(_) => (),
         }
     }
     if !any && let Some(error) = last_error {
@@ -223,7 +283,7 @@ fn loaded_probes(tx: &Transfer<'_>, url: &str, sender: mpsc::Sender<f64>) -> Res
 }
 
 pub fn measure(
-    agent: &Agent,
+    agent: Agent,
     targets: &[Target],
     probe_target: usize,
     options: &Options,
@@ -231,108 +291,127 @@ pub fn measure(
     mut report: impl FnMut(Progress),
 ) -> Result<Phase> {
     let start = Instant::now();
-    let bytes = AtomicU64::new(0);
-    let running = AtomicBool::new(true);
-    let tx = &Transfer {
+    let state = Arc::new(MeasureState {
         agent,
-        bytes: &bytes,
-        running: &running,
+        targets: targets.to_vec(),
+        bytes: AtomicU64::new(0),
+        running: AtomicBool::new(true),
         deadline: start + options.duration,
-    };
-    let probe_url = targets[probe_target].transfer_url(1);
+    });
+    let probe_url = state.targets[probe_target].transfer_url(1);
     let (send, recv) = mpsc::channel();
-    thread::scope(|scope| {
-        let spawn = |i| scope.spawn(move || worker(tx, direction, targets, i));
-        let mut workers: Vec<_> = (0..options.connections.min(2)).map(spawn).collect();
-        let probes = scope.spawn(|| loaded_probes(tx, &probe_url, send));
-        const FRAME: Duration = Duration::from_millis(100);
-        let mut samples = Samples::default();
-        let mut latencies = Vec::new();
-        let mut previous = (0, start);
-        let mut steady = None;
-        let mut previous_ramp_rate = 0.;
-        let mut next_sample = start + TICK;
-        let mut next_ramp = RAMP_STEP;
-        let mut rate = 0.;
-        let (total, end) = loop {
-            thread::sleep(FRAME.min(tx.time_left()));
-            let now = Instant::now().min(tx.deadline);
-            let elapsed = now - start;
-            let total = bytes.load(Relaxed);
-            if now >= next_sample || now >= tx.deadline {
-                rate = samples.push(total - previous.0, now - previous.1);
-                previous = (total, now);
-                while next_sample <= now {
-                    next_sample += TICK;
-                }
-            }
-            let live_rate = if previous.1 == start {
-                mbps(total, elapsed)
-            } else {
-                rate
-            };
-            latencies.extend(recv.try_iter());
-            report(Progress {
-                mbps: live_rate,
-                loaded_ms: latencies.last().copied(),
-                workers: workers.iter().filter(|w| !w.is_finished()).count(),
-                bytes: total,
-                elapsed,
-            });
-            if elapsed >= RAMP {
-                steady.get_or_insert((total, now));
-            }
-            if now >= tx.deadline
-                || samples.stable(direction, elapsed)
-                || workers.iter().all(|w| w.is_finished())
-            {
-                break (total, now);
-            }
-            if elapsed < RAMP && elapsed >= next_ramp {
-                next_ramp += RAMP_STEP;
-                if should_scale(
-                    live_rate,
-                    previous_ramp_rate,
-                    workers.len(),
-                    options.connections,
-                ) {
-                    for i in workers.len()..(workers.len() * 2).min(options.connections) {
-                        workers.push(spawn(i));
-                    }
-                }
-                previous_ramp_rate = previous_ramp_rate.max(live_rate);
-            }
-        };
+    let (worker_tx, worker_rx) = mpsc::channel();
+    let (probe_tx, probe_rx) = mpsc::channel();
+    let spawn_worker = |i: usize| {
+        let worker_state = Arc::clone(&state);
+        let done = worker_tx.clone();
+        thread::spawn(move || {
+            let _ = done.send(worker(&worker_state, direction, i));
+        });
+    };
+    let mut spawned = options.connections.min(2);
+    for i in 0..spawned {
+        spawn_worker(i);
+    }
+    let probe_state = Arc::clone(&state);
+    let probes = thread::spawn(move || {
+        let _ = probe_tx.send(loaded_probes(&probe_state, &probe_url, send));
+    });
 
-        running.store(false, Relaxed);
-        probes.thread().unpark();
-        let mut working = false;
-        let mut last_error = None;
-        for handle in workers {
-            match handle.join().map_err(|_| "transfer worker panicked")? {
-                Ok(()) => working = true,
-                Err(e) => last_error = Some(e),
+    const FRAME: Duration = Duration::from_millis(100);
+    let mut samples = Samples::default();
+    let mut summary = WorkerSummary::default();
+    let mut latencies = Vec::new();
+    let mut previous = (0, start);
+    let mut steady = None;
+    let mut previous_ramp_rate = 0.;
+    let mut next_sample = start + TICK;
+    let mut next_ramp = RAMP_STEP;
+    let mut rate = 0.;
+    let (total, end) = loop {
+        thread::sleep(FRAME.min(state.deadline.saturating_duration_since(Instant::now())));
+        let now = Instant::now().min(state.deadline);
+        let elapsed = now - start;
+        let total = state.bytes.load(Relaxed);
+        if now >= next_sample || now >= state.deadline {
+            rate = samples.push(total - previous.0, now - previous.1);
+            previous = (total, now);
+            while next_sample <= now {
+                next_sample += TICK;
             }
         }
-        if !working && let Some(e) = last_error {
-            return Err(e);
-        }
-        probes
-            .join()
-            .map_err(|_| "latency worker panicked")?
-            .map_err(|e| format!("loaded latency: {e}"))?;
+        let live_rate = if previous.1 == start {
+            mbps(total, elapsed)
+        } else {
+            rate
+        };
+        summary.drain_ready(&worker_rx);
         latencies.extend(recv.try_iter());
-        let loaded_ms = percentile(&latencies, 0.75).ok_or("no loaded latency samples")?;
-        let (base, since) = steady.unwrap_or((0, start));
-        let speed = mbps(total - base, end - since);
-        if speed <= 0. {
-            return Err("no payload transferred during steady measurement".into());
-        }
-        Ok(Phase {
-            mbps: speed,
+        report(Progress {
+            mbps: live_rate,
+            loaded_ms: latencies.last().copied(),
+            workers: spawned.saturating_sub(summary.finished),
             bytes: total,
-            loaded_ms,
-        })
+            elapsed,
+        });
+        if elapsed >= RAMP {
+            steady.get_or_insert((total, now));
+        }
+        if now >= state.deadline
+            || samples.stable(direction, elapsed)
+            || summary.finished == spawned
+        {
+            break (total, now);
+        }
+        if elapsed < RAMP && elapsed >= next_ramp {
+            next_ramp += RAMP_STEP;
+            if should_scale(live_rate, previous_ramp_rate, spawned, options.connections) {
+                let target_count = (spawned * 2).min(options.connections);
+                for i in spawned..target_count {
+                    spawn_worker(i);
+                }
+                spawned = target_count;
+            }
+            previous_ramp_rate = previous_ramp_rate.max(live_rate);
+        }
+    };
+
+    state.running.store(false, Relaxed);
+    probes.thread().unpark();
+    // Close sockets so blocked transfers abort on POSIX; Windows Winsock recv()
+    // may ignore shutdown(SD_BOTH), so bound the post-phase join when data exists.
+    state.agent.clone().shutdown();
+    let has_valid_data = total > 0 && !latencies.is_empty();
+    let grace = if has_valid_data {
+        Duration::from_millis(50)
+    } else {
+        Duration::from_secs(5)
+    };
+    let wait_until = Instant::now() + grace;
+    summary.wait_remaining(&worker_rx, spawned, wait_until);
+    if summary.finished == spawned
+        && !summary.working
+        && let Some(e) = summary.last_error
+    {
+        return Err(e);
+    }
+    let probe_left = wait_until.saturating_duration_since(Instant::now());
+    if let Ok(Err(e)) = probe_rx.recv_timeout(probe_left)
+        && !has_valid_data
+    {
+        return Err(format!("loaded latency: {e}").into());
+    }
+    latencies.extend(recv.try_iter());
+    let loaded_ms = percentile(&latencies, 0.75).ok_or("no loaded latency samples")?;
+    let (base, since) = steady.unwrap_or((0, start));
+    let speed = mbps(total - base, end - since);
+    if speed <= 0. {
+        return Err("no payload transferred during steady measurement".into());
+    }
+    Ok(Phase {
+        mbps: speed,
+        bytes: total,
+        loaded_ms,
     })
 }
 
@@ -442,9 +521,10 @@ mod tests {
                 ..Options::default()
             };
             let mut max_workers = 0;
+            let phase_agent: Agent = Agent::config_builder().proxy(None).build().into();
             let result = unloaded(&agent, &targets).and_then(|(target, _)| {
                 measure(
-                    &agent,
+                    phase_agent,
                     &targets,
                     target,
                     &options,
@@ -482,5 +562,104 @@ mod tests {
         assert!(should_scale(10.5, 10.0, 4, 8));
         assert!(!should_scale(10.3, 10.0, 4, 8));
         assert!(!should_scale(20.0, 10.0, 8, 8));
+    }
+
+    #[test]
+    fn worker_wait_honors_grace_bound_and_collects_errors() {
+        let (tx, rx) = mpsc::channel::<Result<()>>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let blocked = thread::spawn(move || {
+            let _ = release_rx.recv();
+            let _ = tx.send(Ok(()));
+        });
+        let mut summary = WorkerSummary::default();
+        let started = Instant::now();
+        summary.wait_remaining(&rx, 1, started + Duration::from_millis(40));
+        assert_eq!(summary.finished, 0);
+        assert!(started.elapsed() < Duration::from_millis(400));
+        let _ = release_tx.send(());
+        blocked.join().unwrap();
+
+        let (err_tx, err_rx) = mpsc::channel();
+        err_tx.send(Err("boom".into())).unwrap();
+        let mut failing = WorkerSummary::default();
+        failing.wait_remaining(&err_rx, 1, Instant::now() + Duration::from_secs(1));
+        assert_eq!(failing.finished, 1);
+        assert!(!failing.working);
+        assert_eq!(failing.last_error.unwrap().to_string(), "boom");
+    }
+
+    #[test]
+    fn measures_upload_promptly_when_response_stalls_on_loopback() {
+        use std::io::{self, BufRead, BufReader, Read, Write};
+        use std::net::{TcpListener, TcpStream};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let target = Target {
+            url: format!("http://{addr}/speedtest"),
+            location: None,
+        };
+        let done = Arc::new(AtomicBool::new(false));
+        let server_done = Arc::clone(&done);
+        let server = thread::spawn(move || {
+            let mut held = Vec::new();
+            for conn in listener.incoming() {
+                let mut conn = conn.unwrap();
+                if server_done.load(Relaxed) {
+                    break;
+                }
+                conn.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+                let mut req = BufReader::new(&mut conn);
+                let mut line = String::new();
+                if req.read_line(&mut line).unwrap_or(0) == 0 {
+                    continue;
+                }
+                let mut content_length = 0usize;
+                loop {
+                    line.clear();
+                    if req.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some((key, value)) = line.split_once(':')
+                        && key.eq_ignore_ascii_case("content-length")
+                    {
+                        content_length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+                let _ = io::copy(&mut req.take(content_length as u64), &mut io::sink());
+                if content_length <= INITIAL {
+                    let _ = write!(
+                        conn,
+                        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                } else {
+                    // Hold stalled upload connections open without answering.
+                    held.push(conn);
+                }
+            }
+        });
+        let phase_agent: Agent = Agent::config_builder().proxy(None).build().into();
+        let options = Options {
+            duration: Duration::from_secs(1),
+            connections: 1,
+            upload: true,
+            ..Options::default()
+        };
+        let started = Instant::now();
+        let phase = measure(
+            phase_agent,
+            &[target],
+            0,
+            &options,
+            Direction::Upload,
+            |_| {},
+        )
+        .unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(phase.mbps > 0. && phase.loaded_ms > 0. && phase.bytes >= INITIAL as u64);
+        done.store(true, Relaxed);
+        let _ = TcpStream::connect(addr);
+        server.join().unwrap();
     }
 }
