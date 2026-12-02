@@ -1,0 +1,49 @@
+name: Verify Release Installers
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to verify (e.g. v0.1.0)"
+        required: true
+        type: string
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - name: Install and verify (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          CARGO_HOME: ${{ runner.temp }}/cargo-home
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -LsSf "https://github.com/levelslip/fast-rs/releases/download/${TAG}/fast-rs-installer.sh" | sh
+          "${CARGO_HOME}/bin/fast-rs" --version
+          "${CARGO_HOME}/bin/fast-rs" --help
+      - name: Install and verify (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CARGO_HOME: ${{ runner.temp }}\cargo-home
+        run: |
+          $ErrorActionPreference = 'Stop'
+          irm "https://github.com/levelslip/fast-rs/releases/download/$($env:TAG)/fast-rs-installer.ps1" | iex
+          $binDir = Join-Path $env:CARGO_HOME 'bin'
+          $regPath = (Get-Item -LiteralPath 'registry::HKEY_CURRENT_USER\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames') -split ';'
+          if ($binDir -notin $regPath) {
+            throw "Expected $binDir in HKCU\Environment\Path, got: $($regPath -join ';')"
+          }
+          $exe = Join-Path $binDir 'fast-rs.exe'
+          & $exe --version
+          & $exe --help
