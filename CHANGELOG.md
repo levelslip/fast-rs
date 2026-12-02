@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-03
+
+### Fixed
+- Add native Windows ARM64 (`aarch64-pc-windows-msvc`) build and installer verification support.
+- Omit redundant source tarballs from release assets and format release titles as `fast-rs vX.Y.Z`.
+
 ## [0.1.0] - 2026-12-02
 
 ### Added
