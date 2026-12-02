@@ -16,11 +16,16 @@ fn run(options: &Options) -> Result<()> {
     display.status("Contacting Fast.com…");
     let data = discovery::discover(&agent, options.https, options.url_count)?;
     if display.is_live() {
-        let isp = data.client.isp.as_deref().unwrap_or("Fast.com");
-        display.status(&format!("Measuring idle latency · {isp}…"));
+        display.clear();
+        output::write_discovery(&data, io::stdout().lock())?;
     }
+    display.status("Measuring idle latency…");
     let (target, idle) = engine::unloaded(&agent, &data.targets)?;
-    let mut phase = |direction: Direction| {
+    if display.is_live() {
+        display.clear();
+        output::write_idle(idle, io::stdout().lock())?;
+    }
+    let mut phase = |direction: Direction| -> Result<engine::Phase> {
         let result = engine::measure(
             &agent,
             &data.targets,
@@ -30,14 +35,21 @@ fn run(options: &Options) -> Result<()> {
             |sample| display.progress(direction, sample),
         );
         display.clear();
-        result.map_err(|e| format!("{}: {e}", direction.label()))
+        let phase_result = result.map_err(|e| format!("{}: {e}", direction.label()))?;
+        if display.is_live() {
+            output::write_phase(direction, &phase_result, io::stdout().lock())?;
+        }
+        Ok(phase_result)
     };
     let download = phase(Direction::Download)?;
     let upload = options
         .upload
         .then(|| phase(Direction::Upload))
         .transpose()?;
-    output::Report::new(&data, idle, download, upload).write(options, io::stdout().lock())
+    if !display.is_live() {
+        output::Report::new(&data, idle, download, upload).write(options, io::stdout().lock())?;
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {

@@ -1,22 +1,72 @@
 # fast-rs
 
-A lightweight Rust CLI that measures download speed, upload speed, and latency against Fast.com servers. It runs as a single native executable and uses `ureq` and Rustls for HTTPS.
+[![CI](https://github.com/levelslip/fast-rs/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/levelslip/fast-rs/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/levelslip/fast-rs)](https://github.com/levelslip/fast-rs/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Build and run
+A lightweight Rust CLI that measures download speed, upload speed, and latency against Fast.com servers. It ships as a compact single native executable (~1.34 MB binary, ~659 KB compressed archive) with no external runtime dependencies, powered by `ureq` and Rustls.
 
-From the project directory, use mise to install Rust 1.100.1 and build the release binary. The last command runs a download test with a 15-second limit on the transfer phase.
+## Installation
+
+### macOS & Linux (`curl`)
 
 ```sh
-mise trust
-mise install rust
-mise run build-release
-./target/release/fast-rs
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/levelslip/fast-rs/releases/latest/download/fast-rs-installer.sh | sh
 ```
 
-To measure both directions and write the results as JSON, run
+### Windows (PowerShell)
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/levelslip/fast-rs/releases/latest/download/fast-rs-installer.ps1 | iex"
+```
+
+### Prebuilt archives & checksums
+
+Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64` glibc/musl, `aarch64` glibc), and Windows (`x86_64`), along with `sha256.sum` verification files, are available on the [Releases](https://github.com/levelslip/fast-rs/releases) page.
+
+### From source
 
 ```sh
-./target/release/fast-rs --upload --duration 7 --json
+cargo install --git https://github.com/levelslip/fast-rs --locked
+```
+
+## Usage
+
+Run a download speed test with a 15-second phase cap:
+
+```sh
+fast-rs
+```
+
+While running in an interactive terminal, each phase displays a live spinner, real-time speed sparkline, latency, transferred volume, elapsed time, and active worker count before settling into the final line:
+
+```text
+ISP       Example ISP
+Servers   Singapore, SG · Jakarta, ID
+Idle      13.6 ms
+⠹ Download  ▁▂▃▄▆▇██   75.23 Mbps  21.2 ms · 57.3 MB · 4.2s · 8w
+```
+
+Once finished (for example with `-u` to include upload), completed phases stay visible as a clean summary:
+
+```text
+ISP       Example ISP
+Servers   Singapore, SG · Jakarta, ID
+Idle      13.6 ms
+Download  75.23 Mbps   loaded 21.2 ms   57.3 MB
+Upload    42.10 Mbps   loaded 28.4 ms   31.8 MB
+```
+
+Measure both download and upload with a 7-second phase limit as JSON:
+
+```sh
+fast-rs --upload --duration 7 --json
+```
+
+Print a single-line summary without live animation:
+
+```sh
+fast-rs --upload --quiet
 ```
 
 ## Options
@@ -32,7 +82,7 @@ To measure both directions and write the results as JSON, run
 | `-q, --quiet` | Print a one-line summary. Combining this option with `--json` produces JSON. |
 | `-h, --help`, `-V, --version` | Show help or print the version. |
 
-Live progress appears when both standard output and standard error are connected to a terminal. Diagnostics go to standard error. Exit codes are `0` for success, `1` for a failed measurement, and `2` for invalid arguments.
+Live progress appears on standard error when both standard output and standard error are connected to a terminal. Diagnostics go to standard error. Exit codes are `0` for success, `1` for a failed measurement, and `2` for invalid arguments.
 
 ## Reading the results
 
@@ -45,6 +95,15 @@ The test uses your internet connection. Total runtime includes server discovery,
 
 ## Development
 
+From a local clone, use [mise](https://mise.jdx.dev/) to install Rust `1.100.1` and run project checks:
+
+```sh
+mise trust
+mise install rust
+mise run build-release
+./target/release/fast-rs
+```
+
 | Task | What it does |
 | --- | --- |
 | `mise run dev -- --help` | Build the debug executable and display CLI help. |
@@ -53,3 +112,9 @@ The test uses your internet connection. Total runtime includes server discovery,
 | `mise run test` | Run the offline tests. |
 | `mise run size` | Build the release executable and print its size in bytes. |
 | `mise run smoke` | Run a live download and upload test with JSON output and a seven-second limit per phase. |
+
+See [CHANGELOG.md](CHANGELOG.md) for release history.
+
+## License
+
+Licensed under the [MIT License](LICENSE).

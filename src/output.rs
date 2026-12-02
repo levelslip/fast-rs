@@ -7,7 +7,6 @@ use std::io::{self, IsTerminal, Write};
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const SPARKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-const BAR_WIDTH: usize = 12;
 const SPARK_LEN: usize = 8;
 
 pub fn format_bytes(bytes: u64) -> String {
@@ -20,29 +19,6 @@ pub fn format_bytes(bytes: u64) -> String {
     } else {
         format!("{:.2} GB", bytes as f64 / 1_000_000_000.0)
     }
-}
-
-fn format_bar(ratio: f64, accent: &str) -> String {
-    let filled = (ratio.clamp(0.0, 1.0) * BAR_WIDTH as f64).round() as usize;
-    let mut bar = String::with_capacity(BAR_WIDTH * 4 + 16);
-    bar.push_str(accent);
-    if filled >= BAR_WIDTH {
-        for _ in 0..BAR_WIDTH {
-            bar.push('━');
-        }
-        bar.push_str("\x1b[0m");
-    } else {
-        for _ in 0..filled {
-            bar.push('━');
-        }
-        bar.push('╸');
-        bar.push_str("\x1b[0m\x1b[2m");
-        for _ in (filled + 1)..BAR_WIDTH {
-            bar.push('─');
-        }
-        bar.push_str("\x1b[0m");
-    }
-    bar
 }
 
 fn format_sparkline(history: &[f64]) -> String {
@@ -74,19 +50,14 @@ fn format_progress(
         Direction::Upload => "\x1b[32m",
     };
     let spin = SPINNER[frame % SPINNER.len()];
-    let ratio = if value.duration.is_zero() {
-        0.0
-    } else {
-        value.elapsed.as_secs_f64() / value.duration.as_secs_f64()
-    };
-    let bar = format_bar(ratio, accent);
     let spark = format_sparkline(history);
     let ms = value
         .loaded_ms
         .map_or_else(|| "…".into(), |ms| format!("{ms:.1} ms"));
     let transferred = format_bytes(value.bytes);
+    let secs = value.elapsed.as_secs_f64();
     format!(
-        "{accent}{spin}\x1b[0m {:<8}  {bar}  {accent}{spark}\x1b[0m  \x1b[1m{:>6.2}\x1b[0m Mbps  \x1b[2m{ms} · {transferred} · {}w\x1b[0m",
+        "{accent}{spin}\x1b[0m {:<8}  {accent}{spark}\x1b[0m   \x1b[1m{:>6.2}\x1b[0m Mbps  \x1b[2m{ms} · {transferred} · {secs:.1}s · {}w\x1b[0m",
         direction.label(),
         value.mbps,
         value.workers
@@ -179,6 +150,64 @@ pub fn servers(data: &Discovery) -> Vec<String> {
     locations
 }
 
+fn write_discovery_rows(
+    client: &Client,
+    servers: &[String],
+    out: &mut impl Write,
+) -> io::Result<()> {
+    writeln!(
+        out,
+        "ISP       {}",
+        client.isp.as_deref().unwrap_or("unknown")
+    )?;
+    if !servers.is_empty() {
+        writeln!(out, "Servers   {}", servers.join(" · "))?;
+    }
+    out.flush()
+}
+
+fn write_idle_row(idle_ms: f64, out: &mut impl Write) -> io::Result<()> {
+    writeln!(out, "Idle      {idle_ms:.1} ms")?;
+    out.flush()
+}
+
+fn write_phase_row(
+    direction: Direction,
+    mbps: f64,
+    loaded_ms: f64,
+    bytes: u64,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    writeln!(
+        out,
+        "{:<10}{mbps:.2} Mbps   loaded {loaded_ms:.1} ms   {}",
+        direction.label(),
+        format_bytes(bytes)
+    )?;
+    out.flush()
+}
+
+pub fn write_discovery(data: &Discovery, mut out: impl Write) -> Result<()> {
+    write_discovery_rows(&data.client, &servers(data), &mut out)?;
+    Ok(())
+}
+
+pub fn write_idle(idle_ms: f64, mut out: impl Write) -> Result<()> {
+    write_idle_row(idle_ms, &mut out)?;
+    Ok(())
+}
+
+pub fn write_phase(direction: Direction, phase: &Phase, mut out: impl Write) -> Result<()> {
+    write_phase_row(
+        direction,
+        phase.mbps,
+        phase.loaded_ms,
+        phase.bytes,
+        &mut out,
+    )?;
+    Ok(())
+}
+
 #[derive(Serialize)]
 pub struct Report<'a> {
     pub client: &'a Client,
@@ -222,32 +251,21 @@ impl<'a> Report<'a> {
             }
             writeln!(out)?;
         } else {
-            writeln!(
-                out,
-                "ISP       {}",
-                self.client.isp.as_deref().unwrap_or("unknown")
-            )?;
-            if !self.servers.is_empty() {
-                writeln!(out, "Servers   {}", self.servers.join(" · "))?;
-            }
-            writeln!(out, "Idle      {:.1} ms", self.unloaded_latency_ms)?;
-            writeln!(
-                out,
-                "Download  {:.2} Mbps   loaded {:.1} ms   {}",
+            write_discovery_rows(self.client, &self.servers, &mut out)?;
+            write_idle_row(self.unloaded_latency_ms, &mut out)?;
+            write_phase_row(
+                Direction::Download,
                 self.download_mbps,
                 self.loaded_latency_ms,
-                format_bytes(self.download_bytes)
+                self.download_bytes,
+                &mut out,
             )?;
             if let (Some(up), Some(ms), Some(bytes)) = (
                 self.upload_mbps,
                 self.upload_loaded_latency_ms,
                 self.upload_bytes,
             ) {
-                writeln!(
-                    out,
-                    "Upload    {up:.2} Mbps   loaded {ms:.1} ms   {}",
-                    format_bytes(bytes)
-                )?;
+                write_phase_row(Direction::Upload, up, ms, bytes, &mut out)?;
             }
         }
         Ok(())
@@ -276,6 +294,12 @@ mod tests {
         assert_eq!(report.servers, ["Lab, ID"]);
         let text = render(&report, &opts);
         assert!(text.contains("Test ISP") && text.contains("Upload"));
+        let mut streamed = Vec::new();
+        write_discovery(&data, &mut streamed).unwrap();
+        write_idle(2.0, &mut streamed).unwrap();
+        write_phase(Direction::Download, &phase(), &mut streamed).unwrap();
+        write_phase(Direction::Upload, &phase(), &mut streamed).unwrap();
+        assert_eq!(String::from_utf8(streamed).unwrap(), text);
         opts.quiet = true;
         let text = render(&report, &opts);
         assert_eq!(text.lines().count(), 1);
@@ -307,7 +331,6 @@ mod tests {
                 workers: 8,
                 bytes: 57_250_225,
                 elapsed: std::time::Duration::from_secs(7),
-                duration: std::time::Duration::from_secs(15),
             },
             &[12.0, 35.0, 58.0, 75.23],
         );
@@ -329,6 +352,7 @@ mod tests {
         };
         assert!(plain.contains("Download") && plain.contains("75.23 Mbps"));
         assert!(plain.contains("21.2 ms") && plain.contains("57.3 MB"));
+        assert!(plain.contains("7.0s") && plain.contains('█'));
         assert!(plain.chars().count() < 80, "line too wide: {plain}");
     }
 }

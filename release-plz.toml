@@ -1,0 +1,12 @@
+[workspace]
+# Publish to crates.io is disabled; binaries are distributed via GitHub Releases (cargo-dist).
+publish = false
+# Create annotated git tags (vX.Y.Z) when release PRs are merged on master.
+git_tag_enable = true
+# Leave GitHub Release creation and asset uploads to cargo-dist (.github/workflows/release.yml).
+git_release_enable = false
+# fast-rs is a binary crate with no public library API.
+semver_check = false
+# Keep CHANGELOG.md updated from Conventional Commits.
+changelog_update = true
+pr_labels = ["release"]
