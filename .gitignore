@@ -1,0 +1,7 @@
+target/
+.DS_Store
+.agent/
+agent.md
+AGENTS.md
+.vscode
+graphify-out

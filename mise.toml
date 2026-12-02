@@ -1,0 +1,25 @@
+[tools]
+rust = { version = "1.100.1", components = "rustfmt,clippy" }
+
+[tasks.dev]
+run = "cargo run --locked --"
+
+[tasks.test]
+run = "cargo test --locked"
+
+[tasks.lint]
+run = "cargo clippy --locked --all-targets -- -D warnings"
+
+[tasks.fmt]
+run = "cargo fmt --check"
+
+[tasks.build-release]
+run = "cargo build --locked --release"
+
+[tasks.size]
+depends = ["build-release"]
+run = "wc -c < target/release/fast-rs"
+
+[tasks.smoke]
+depends = ["build-release"]
+run = "target/release/fast-rs --upload --json --duration 7"
