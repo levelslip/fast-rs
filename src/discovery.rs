@@ -1,4 +1,4 @@
-use crate::Result;
+use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use ureq::{Agent, http::Uri};
 
@@ -86,7 +86,9 @@ fn attribute<'a>(mut attrs: &'a str, key: &str) -> Option<&'a str> {
     }
 }
 
-fn app_script(html: &str) -> Result<String> {
+fn app_script(html: &str, site: &str) -> Result<String> {
+    let base = site.trim_end_matches('/');
+    let site_prefix = format!("{base}/");
     for tag in html
         .split('<')
         .skip(1)
@@ -101,7 +103,7 @@ fn app_script(html: &str) -> Result<String> {
         let Some(src) = attribute(attrs, "src") else {
             continue;
         };
-        let src = src.strip_prefix("https://fast.com/").unwrap_or(src);
+        let src = src.strip_prefix(&site_prefix).unwrap_or(src);
         if src.starts_with("//") || src.contains(':') {
             continue;
         }
@@ -120,10 +122,12 @@ fn app_script(html: &str) -> Result<String> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
-            return Ok(format!("{SITE}/{}", src.trim_start_matches('/')));
+            return Ok(format!("{base}/{}", src.trim_start_matches('/')));
         }
     }
-    Err("Fast.com page contains no app-*.js script".into())
+    Err(Error::Discovery(
+        "Fast.com page contains no app-*.js script".into(),
+    ))
 }
 
 fn token(js: &str) -> Result<&str> {
@@ -153,7 +157,9 @@ fn token(js: &str) -> Result<&str> {
             return Ok(value);
         }
     }
-    Err("Fast.com app script contains no public speed-test token".into())
+    Err(Error::Discovery(
+        "Fast.com app script contains no public speed-test token".into(),
+    ))
 }
 
 fn parse_targets(body: &str, https: bool) -> Result<Discovery> {
@@ -166,12 +172,24 @@ fn parse_targets(body: &str, https: bool) -> Result<Discovery> {
         })
     });
     if data.targets.is_empty() {
-        return Err("Fast.com returned no usable speed-test targets".into());
+        return Err(Error::Discovery(
+            "Fast.com returned no usable speed-test targets".into(),
+        ));
     }
     Ok(data)
 }
 
 pub fn discover(agent: &Agent, https: bool, count: usize) -> Result<Discovery> {
+    discover_from(agent, SITE, API, https, count)
+}
+
+pub fn discover_from(
+    agent: &Agent,
+    site: &str,
+    api: &str,
+    https: bool,
+    count: usize,
+) -> Result<Discovery> {
     let fetch = |url: &str| -> Result<String> {
         Ok(agent
             .get(url)
@@ -181,15 +199,16 @@ pub fn discover(agent: &Agent, https: bool, count: usize) -> Result<Discovery> {
             .limit(4 * 1024 * 1024)
             .read_to_string()?)
     };
-    let html = fetch(SITE).map_err(|e| format!("Fast.com page: {e}"))?;
-    let js = fetch(&app_script(&html)?).map_err(|e| format!("Fast.com script: {e}"))?;
+    let html = fetch(site).map_err(|e| Error::Discovery(format!("Fast.com page: {e}")))?;
+    let js = fetch(&app_script(&html, site)?)
+        .map_err(|e| Error::Discovery(format!("Fast.com script: {e}")))?;
     let response = agent
-        .get(API)
+        .get(api)
         .query("https", if https { "true" } else { "false" })
         .query("token", token(&js)?)
         .query("urlCount", count.to_string())
         .call()
-        .map_err(|e| format!("Fast.com target discovery: {e}"))?
+        .map_err(|e| Error::Discovery(format!("Fast.com target discovery: {e}")))?
         .body_mut()
         .with_config()
         .limit(1024 * 1024)
@@ -205,7 +224,7 @@ mod tests {
     fn finds_script_among_unrelated_assets() {
         let html = r#"<script src='old.js'></script><SCRIPT defer data-src="bad" SRC = '/js/app-a123.js?v=1'></SCRIPT>"#;
         assert_eq!(
-            app_script(html).unwrap(),
+            app_script(html, SITE).unwrap(),
             "https://fast.com/js/app-a123.js?v=1"
         );
         for bad in [
@@ -213,7 +232,7 @@ mod tests {
             "<script src='https://elsewhere.test/app-a.js'>",
             "<script data-src='/app-a.js'>",
         ] {
-            assert!(app_script(bad).is_err());
+            assert!(app_script(bad, SITE).is_err());
         }
     }
 

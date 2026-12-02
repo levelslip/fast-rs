@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/levelslip/fast-rs)](https://github.com/levelslip/fast-rs/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A lightweight Rust CLI that measures download speed, upload speed, and latency against Fast.com servers. It ships as a compact single native executable (~1.34 MB binary, ~659 KB compressed archive) with no external runtime dependencies, powered by `ureq` and Rustls.
+A lightweight Rust CLI that measures download speed, upload speed, and latency against Fast.com servers. It ships as a compact single native executable (~1.34 MB binary) with no external runtime dependencies, powered by `ureq` and Rustls.
 
 ## Installation
 
@@ -34,15 +34,15 @@ cargo install --git https://github.com/levelslip/fast-rs --locked
 
 ### Updating
 
-On interactive terminal runs, `fast-rs` checks GitHub Releases once every 24 hours after a completed test and prompts before updating (`Update now? [y/N]`). Disable automatic checks with `--no-update-check` or `FAST_RS_NO_UPDATE_CHECK=1`.
+On interactive terminal runs, `fast-rs` checks GitHub Releases in the background during the test (at most once every 24 hours per installed version) and prompts after the summary if a newer release is available (`Update now? [y/N]`). Disable automatic checks with `--no-update-check` or `FAST_RS_NO_UPDATE_CHECK=1`.
 
-Check for an update manually without running a speed test:
+Update immediately to the latest release without running a speed test:
 
 ```sh
 fast-rs --update
 ```
 
-Shell and PowerShell installations include `fast-rs-update` alongside `fast-rs`. You can also update anytime by re-running the installation command above.
+When you confirm the prompt or run `--update`, `fast-rs` downloads and runs the official release installer for your platform without changing your `PATH`. You can also update anytime by re-running the installation command above.
 
 ## Usage
 
@@ -94,7 +94,7 @@ fast-rs --upload --quiet
 | `--no-https` | Request HTTP transfer targets. Server discovery uses HTTPS. |
 | `-j, --json` | Write one JSON object to standard output. |
 | `-q, --quiet` | Print a one-line summary. Combining this option with `--json` produces JSON. |
-| `--update` | Check for updates and prompt to install the latest release. |
+| `--update` | Check for updates and install the latest release. |
 | `--no-update-check` | Skip the automatic update check after an interactive test. |
 | `-h, --help`, `-V, --version` | Show help or print the version. |
 
@@ -128,6 +128,17 @@ mise run build-release
 | `mise run test` | Run the offline tests. |
 | `mise run size` | Build the release executable and print its size in bytes. |
 | `mise run smoke` | Run a live download and upload test with JSON output and a seven-second limit per phase. |
+
+### Architecture
+
+- `src/lib.rs` & `src/error.rs`: Crate root exports and structured `Error` / `Result` types.
+- `src/main.rs` & `src/cli.rs`: Binary entry point and `lexopt` CLI option parsing.
+- `src/discovery.rs`: Fast.com script/token extraction and target discovery.
+- `src/http_client.rs`: `ureq`/Rustls client configuration, bounded streaming download, and on-the-fly upload payload reader.
+- `src/engine/`: Adaptive worker ramping, rolling throughput/CV stability (`stats.rs`), and latency/transfer orchestration (`mod.rs`).
+- `src/output.rs`: Live ANSI terminal progress display, JSON report, and summary formatting.
+- `src/updater/`: Versioned 24h background update check (`mod.rs`) and on-demand official installer execution (`install.rs`).
+- `tests/`: Offline CLI binary tests (`cli.rs`), HTTP loopback tests (`loopback.rs`), and updater/install tests (`updater.rs`).
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 

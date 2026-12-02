@@ -20,11 +20,37 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      - id: changes
+        name: Detect non-doc changes
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          echo "Changed files:"
+          printf '%s\n' "$changed"
+          doc_re='\.md$|^docs/|^LICENSE$|^\.agent/'
+          if [ -z "$changed" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          elif ! printf '%s\n' "$changed" | grep -vqE "$doc_re"; then
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.head_ref }}" == release-plz-* ]] && ! printf '%s\n' "$changed" | grep -vqE "$doc_re|^Cargo\.(toml|lock)$"; then
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: jdx/mise-action@v5
+        if: steps.changes.outputs.code == 'true'
         with:
           cache: ${{ runner.os != 'Windows' }}
+      - uses: Swatinem/rust-cache@v2
+        if: steps.changes.outputs.code == 'true'
       - name: Ensure Clang on PATH (Windows ARM64)
-        if: matrix.os == 'windows-11-arm'
+        if: steps.changes.outputs.code == 'true' && matrix.os == 'windows-11-arm'
         shell: pwsh
         run: |
           if (Get-Command clang -ErrorAction SilentlyContinue) { exit 0 }
@@ -41,14 +67,16 @@ jobs:
           if (-not $clang) { throw "clang.exe not found for ring aarch64-pc-windows-msvc build" }
           $clang.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Check formatting
-        if: runner.os == 'Linux'
+        if: steps.changes.outputs.code == 'true' && runner.os == 'Linux'
         run: mise run fmt
       - name: Run Clippy
+        if: steps.changes.outputs.code == 'true'
         run: mise run lint
       - name: Run offline tests
+        if: steps.changes.outputs.code == 'true'
         run: mise run test
       - name: Check release binary size (Unix)
-        if: runner.os != 'Windows'
+        if: steps.changes.outputs.code == 'true' && runner.os != 'Windows'
         shell: bash
         run: |
           mise run build-release
@@ -56,7 +84,7 @@ jobs:
           echo "Release binary size: ${SIZE} bytes"
           test "$SIZE" -lt 3000000
       - name: Check release binary size (Windows)
-        if: runner.os == 'Windows'
+        if: steps.changes.outputs.code == 'true' && runner.os == 'Windows'
         shell: pwsh
         run: |
           mise run build-release
@@ -64,7 +92,7 @@ jobs:
           Write-Host "Release binary size: $size bytes"
           if ($size -ge 3000000) { throw "Release binary too large: $size bytes" }
       - name: Validate cargo-dist config
-        if: runner.os == 'Linux'
+        if: steps.changes.outputs.code == 'true' && runner.os == 'Linux'
         shell: bash
         run: |
           curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh

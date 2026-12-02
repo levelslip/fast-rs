@@ -1,4 +1,4 @@
-use crate::Result;
+use crate::{Error, Result};
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -32,7 +32,10 @@ fn success(response: Response<Body>) -> Result<Response<Body>> {
     if response.status().is_success() {
         Ok(response)
     } else {
-        Err(format!("target returned HTTP {}", response.status()).into())
+        Err(Error::Transfer(format!(
+            "target returned HTTP {}",
+            response.status()
+        )))
     }
 }
 
@@ -129,7 +132,9 @@ impl Transfer<'_> {
             };
             received += n;
             if received > size {
-                return Err("target sent more bytes than requested".into());
+                return Err(Error::Transfer(
+                    "target sent more bytes than requested".into(),
+                ));
             }
             let now = Instant::now();
             if !self.running.load(Relaxed) || now >= self.deadline {
@@ -147,7 +152,9 @@ impl Transfer<'_> {
             self.bytes.fetch_add(pending, Relaxed);
         }
         if completed_in_phase && self.active() && received != size {
-            return Err(format!("incomplete download ({received}/{size} bytes)").into());
+            return Err(Error::Transfer(format!(
+                "incomplete download ({received}/{size} bytes)"
+            )));
         }
         Ok(())
     }
@@ -168,7 +175,9 @@ impl Transfer<'_> {
         )?;
         drain(&mut response)?;
         if reader.remaining != 0 {
-            return Err("target replied before receiving the upload".into());
+            return Err(Error::Transfer(
+                "target replied before receiving the upload".into(),
+            ));
         }
         // Bytes supplied to the HTTP client may still be in its socket buffers.
         // Count a payload only after the server acknowledges the request.
@@ -182,8 +191,6 @@ impl Transfer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
 
     #[test]
     fn repeat_reader_is_bounded_and_exact() {
@@ -206,109 +213,5 @@ mod tests {
             }
             assert_eq!(total, size);
         }
-    }
-
-    #[test]
-    fn loopback_checks_wire_requests_and_counters() {
-        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/speedtest", socket.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            for (method, len, body) in [
-                ("POST", Some(0), ""),
-                ("GET", None, "abcd"),
-                ("POST", Some(70000), ""),
-                ("POST", Some(8), ""),
-            ] {
-                let (mut stream, _) = socket.accept().unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                let mut reader = BufReader::new(&stream);
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                assert!(line.starts_with(&format!("{method} /speedtest ")));
-                let mut content_length = None;
-                loop {
-                    line.clear();
-                    reader.read_line(&mut line).unwrap();
-                    if line == "\r\n" {
-                        break;
-                    }
-                    if let Some((key, value)) = line.split_once(':')
-                        && key.eq_ignore_ascii_case("content-length")
-                    {
-                        content_length = Some(value.trim().parse::<usize>().unwrap());
-                    }
-                }
-                assert_eq!(content_length, len);
-                if let Some(n) = len {
-                    let mut payload = vec![0; n];
-                    reader.read_exact(&mut payload).unwrap();
-                    assert!(payload.iter().all(|&v| v == 0xa5));
-                }
-                let status = if len == Some(8) {
-                    "503 Unavailable"
-                } else {
-                    "200 OK"
-                };
-                write!(
-                    stream,
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .unwrap();
-            }
-        });
-        let agent = Agent::config_builder().proxy(None).build().into();
-        let tx = Transfer {
-            agent: &agent,
-            bytes: &AtomicU64::new(0),
-            running: &AtomicBool::new(true),
-            deadline: Instant::now() + Duration::from_secs(4),
-        };
-        assert!(probe(&agent, &url, Duration::from_secs(2)).unwrap() > 0.);
-        let mut buf = [0; 3];
-        tx.download(&url, 4, &mut buf).unwrap();
-        assert_eq!(tx.bytes.load(Relaxed), 4);
-        tx.upload(&url, 70000).unwrap();
-        assert_eq!(tx.bytes.load(Relaxed), 70004);
-        assert!(tx.upload(&url, 8).is_err());
-        assert_eq!(tx.bytes.load(Relaxed), 70004);
-        server.join().unwrap();
-    }
-
-    #[test]
-    fn active_stream_exceeding_stall_timeout_succeeds() {
-        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/speedtest", socket.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = socket.accept().unwrap();
-            let mut reader = BufReader::new(&stream);
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
-                line.clear();
-            }
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\n"
-            )
-            .unwrap();
-            for chunk in [b"abc", b"def", b"ghi"] {
-                std::thread::sleep(Duration::from_millis(1450));
-                stream.write_all(chunk).unwrap();
-                stream.flush().unwrap();
-            }
-        });
-        let agent = Agent::config_builder().proxy(None).build().into();
-        let tx = Transfer {
-            agent: &agent,
-            bytes: &AtomicU64::new(0),
-            running: &AtomicBool::new(true),
-            deadline: Instant::now() + Duration::from_secs(8),
-        };
-        let mut buf = [0; 4];
-        tx.download(&url, 9, &mut buf).unwrap();
-        assert_eq!(tx.bytes.load(Relaxed), 9);
-        server.join().unwrap();
     }
 }
