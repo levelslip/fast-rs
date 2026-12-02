@@ -53,7 +53,7 @@ pub fn probe(agent: &Agent, url: &str, timeout: Duration) -> Result<f64> {
     Ok(milliseconds)
 }
 
-static BLOCK: [u8; 64 * 1024] = [0xa5; 64 * 1024];
+const UPLOAD_FILL_BYTE: u8 = 0xa5;
 
 struct RepeatBufferReader<'a> {
     remaining: usize,
@@ -68,8 +68,8 @@ impl Read for RepeatBufferReader<'_> {
                 "phase ended",
             ));
         }
-        let n = output.len().min(self.remaining).min(BLOCK.len());
-        output[..n].copy_from_slice(&BLOCK[..n]);
+        let n = output.len().min(self.remaining);
+        output[..n].fill(UPLOAD_FILL_BYTE);
         self.remaining -= n;
         Ok(n)
     }
@@ -188,7 +188,8 @@ mod tests {
     #[test]
     fn repeat_reader_is_bounded_and_exact() {
         let running = AtomicBool::new(true);
-        for size in [0, 1, BLOCK.len(), BLOCK.len() * 3 + 7] {
+        const SAMPLE_SIZE: usize = 64 * 1024;
+        for size in [0, 1, SAMPLE_SIZE, SAMPLE_SIZE * 3 + 7] {
             let mut reader = RepeatBufferReader {
                 remaining: size,
                 running: &running,
@@ -200,7 +201,7 @@ mod tests {
                 if n == 0 {
                     break;
                 }
-                assert!(buf[..n].iter().all(|&b| b == 0xa5));
+                assert!(buf[..n].iter().all(|&b| b == UPLOAD_FILL_BYTE));
                 total += n;
             }
             assert_eq!(total, size);
