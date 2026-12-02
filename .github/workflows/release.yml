@@ -311,3 +311,13 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+
+  verify:
+    needs:
+      - plan
+      - host
+      - announce
+    if: ${{ needs.plan.outputs.publishing == 'true' && needs.host.result == 'success' && needs.announce.result == 'success' }}
+    uses: ./.github/workflows/verify-release.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
