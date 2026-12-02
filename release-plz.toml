@@ -1,4 +1,6 @@
 [workspace]
+# Use git tags (vX.Y.Z) as the source of truth instead of crates.io.
+git_only = true
 # Publish to crates.io is disabled; binaries are distributed via GitHub Releases (cargo-dist).
 publish = false
 # Create annotated git tags (vX.Y.Z) when release PRs are merged on master.
