@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5](https://github.com/levelslip/fast-rs/compare/v0.1.4...v0.1.5) - 2026-12-02
+
+### Added
+
+- *(updater)* replace bundled updater with on-demand installer
+
+### Other
+
+- add lib crate, typed Error, submodules, and integration tests
+- *(workflows)* skip heavy CI build on release-plz metadata PRs
+- *(workflows)* cache Rust builds and skip build steps on docs-only PRs
+
 ## [0.1.4](https://github.com/levelslip/fast-rs/compare/v0.1.3...v0.1.4) - 2026-12-02
 
 ### Fixed
