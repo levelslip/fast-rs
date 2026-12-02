@@ -15,8 +15,8 @@ targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-da
 install-path = "CARGO_HOME"
 # Where to host releases
 hosting = "github"
-# Whether to install an updater program
-install-updater = true
+# Do not preinstall the separate updater binary; fast-rs invokes the release installer on demand
+install-updater = false
 # Skip running the release workflow on pull requests (ci.yml already runs dist-check on code changes)
 pr-run-mode = "skip"
 # GitHub Releases already provides source code archives

@@ -12,6 +12,8 @@ use std::{io, process::ExitCode};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 fn run(options: &Options) -> Result<()> {
+    updater::cleanup_old_binary();
+    let pending_update = updater::start_background_check(options);
     let mut display = output::Display::new(options);
     let agent = http_client::agent(1);
     display.status("Contacting Fast.com…");
@@ -50,7 +52,9 @@ fn run(options: &Options) -> Result<()> {
     if !display.is_live() {
         output::Report::new(&data, idle, download, upload).write(options, io::stdout().lock())?;
     }
-    updater::maybe_prompt_update(&agent, options);
+    if let Some(check) = pending_update {
+        check.finish(&agent);
+    }
     Ok(())
 }
 
