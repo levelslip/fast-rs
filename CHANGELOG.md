@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/levelslip/fast-rs/compare/v0.1.1...v0.1.2) - 2026-12-02
+
+### Added
+
+- *(updater)* add interactive update prompt and tune upload phase
+
+### Other
+
+- *(release)* enable git_only mode in release-plz
+
 ## [0.1.1] - 2026-12-03
 
 ### Fixed
