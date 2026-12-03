@@ -46,7 +46,7 @@ function startAnimation() {
 			return;
 		}
 		animStep += 1;
-	}, 480);
+	}, 65);
 }
 
 onMount(() => {
@@ -213,19 +213,21 @@ function switchMode(next) {
 							aria-label="Replay simulation"
 							onclick={startAnimation}
 						>
-							Replay
+							Replay ↻
 						</button>
 					{/if}
 				</div>
 
 				<pre class="screen">{#if mode === 'json'}<span class="rust">$</span> fast-rs --upload --duration 7 --json
 {JSON_SAMPLE}{:else if mode === 'quiet'}<span class="rust">$</span> fast-rs --upload --quiet
-{QUIET_SAMPLE}{:else}<span class="rust">$</span> fast-rs --upload
-{#if currentFrame.stage === 'discover'}<span class="cyan">⠋</span> Discovering Fast.com targets...{:else}<span class="dim">ISP       Example ISP
+{QUIET_SAMPLE}{:else}<span class="rust">$</span> {currentFrame.typed}{#if currentFrame.stage === 'typing'}<span class="cursor" aria-hidden="true"></span>{:else if currentFrame.stage === 'discover'}
+<span class="cyan">{currentFrame.spin}</span> <span class="dim">Discovering Fast.com targets...</span>{:else}
+<span class="dim">ISP       Example ISP
 Servers   Singapore, SG · Jakarta, ID</span>
-{#if currentFrame.stage === 'idle'}<span class="cyan">⠙</span> Measuring idle latency...{:else}<span class="dim">Idle      13.6 ms</span>
-{#if currentFrame.stage === 'dl-1' || currentFrame.stage === 'dl-2'}<span class="cyan">{currentFrame.spin} Download</span>  <span class="cyan">{currentFrame.spark}</span>   <span class="strong">{currentFrame.mbps}</span> Mbps  <span class="faint">{currentFrame.meta}</span>{:else}Download  <span class="strong">75.23 Mbps</span>   <span class="faint">loaded 21.2 ms   57.3 MB</span>
-{#if currentFrame.stage === 'ul-1'}<span class="green">{currentFrame.spin} Upload</span>    <span class="green">{currentFrame.spark}</span>   <span class="strong">{currentFrame.mbps}</span> Mbps  <span class="faint">{currentFrame.meta}</span>{:else if currentFrame.stage === 'done'}Upload    <span class="strong">42.10 Mbps</span>   <span class="faint">loaded 28.4 ms   31.8 MB</span>{/if}{/if}{/if}{/if}{/if}</pre>
+{#if currentFrame.stage === 'idle'}<span class="cyan">{currentFrame.spin}</span> <span class="dim">Measuring idle latency...</span>{:else}<span class="dim">Idle      13.6 ms</span>
+{#if currentFrame.stage === 'download'}<span class="cyan">{currentFrame.spin} Download</span>  <span class="cyan">{currentFrame.spark}</span>   <span class="strong">{currentFrame.mbps}</span> Mbps  <span class="faint">{currentFrame.meta}</span>{:else}Download  <span class="strong">75.23 Mbps</span>   <span class="faint">loaded 21.2 ms   57.3 MB</span>
+{#if currentFrame.stage === 'upload'}<span class="green">{currentFrame.spin} Upload</span>    <span class="green">{currentFrame.spark}</span>   <span class="strong">{currentFrame.mbps}</span> Mbps  <span class="faint">{currentFrame.meta}</span>{:else if currentFrame.stage === 'done'}Upload    <span class="strong">42.10 Mbps</span>   <span class="faint">loaded 28.4 ms   31.8 MB</span>
+<span class="rust">$</span> <span class="cursor idle-cursor" aria-hidden="true"></span>{/if}{/if}{/if}{/if}{/if}</pre>
 			</div>
 		</section>
 
@@ -509,14 +511,45 @@ Servers   Singapore, SG · Jakarta, ID</span>
 		color: #f4f4f5;
 	}
 
+	.cursor {
+		display: inline-block;
+		width: 0.52em;
+		height: 1.05em;
+		vertical-align: text-bottom;
+		background: #f97316;
+		margin-left: 2px;
+		animation: blink 0.9s steps(2, start) infinite;
+	}
+
+	.idle-cursor {
+		background: #71717a;
+	}
+
+	@keyframes blink {
+		0%,
+		49% {
+			opacity: 1;
+		}
+		50%,
+		100% {
+			opacity: 0;
+		}
+	}
+
 	.screen {
 		margin: 0;
 		padding: 18px;
 		font-size: 0.8rem;
 		line-height: 1.7;
-		min-height: 210px;
+		min-height: 214px;
 		overflow-x: auto;
 		color: #e4e4e7;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.cursor {
+			animation: none;
+		}
 	}
 
 	.rust {
