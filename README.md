@@ -2,9 +2,10 @@
 
 [![CI](https://github.com/levelslip/fast-rs/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/levelslip/fast-rs/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/levelslip/fast-rs)](https://github.com/levelslip/fast-rs/releases)
+[![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-2dd4bf)](https://levelslip.github.io/fast-rs/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A lightweight Rust CLI that measures download speed, upload speed, and latency against Fast.com servers. It ships as a compact single native executable (~1.34 MB binary) with no external runtime dependencies, powered by `ureq` and Rustls.
+A lightweight Rust CLI that measures download speed, upload speed, and latency against Fast.com servers. It ships as a compact single native executable (~1.34 MB binary) with no external runtime dependencies, powered by `ureq` and Rustls. See the [project site](https://levelslip.github.io/fast-rs/) for an interactive CLI overview and quick installer.
 
 ## Installation
 
