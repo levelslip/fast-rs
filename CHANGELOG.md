@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6](https://github.com/levelslip/fast-rs/compare/v0.1.5...v0.1.6) - 2026-12-03
+
+### Added
+
+- enhance terminal animation and update display for upload/download stages
+- initialize SvelteKit documentation site with basic structure and components
+
+### Other
+
+- *(docs)* bump displayed version to v0.1.5
+
 ## [0.1.5](https://github.com/levelslip/fast-rs/compare/v0.1.4...v0.1.5) - 2026-12-02
 
 ### Added
