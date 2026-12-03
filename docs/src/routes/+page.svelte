@@ -127,7 +127,7 @@ function switchMode(next) {
 				<rect x="44" y="14" width="7" height="36" rx="2" fill="#f97316" />
 			</svg>
 			<span class="wordmark">fast-rs</span>
-			<span class="version">v0.1.4</span>
+			<span class="version">v0.1.5</span>
 		</div>
 
 		<nav class="nav" aria-label="Links">

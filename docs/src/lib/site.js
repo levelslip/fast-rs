@@ -167,7 +167,7 @@ export const JSON_LD_SCRIPT = `<script type="application/ld+json">${JSON.stringi
 		name: "fast-rs",
 		applicationCategory: "DeveloperApplication",
 		operatingSystem: "macOS, Linux, Windows",
-		softwareVersion: "0.1.4",
+		softwareVersion: "0.1.5",
 		license: "https://opensource.org/licenses/MIT",
 		url: "https://levelslip.github.io/fast-rs/",
 		codeRepository: "https://github.com/levelslip/fast-rs",
