@@ -7,7 +7,7 @@ import {
 	JSON_SAMPLE,
 	QUIET_SAMPLE,
 	TERMINAL_STEPS,
-} from "$lib/site";
+} from "#lib/site.js";
 
 let installId = $state("unix");
 let copied = $state(false);

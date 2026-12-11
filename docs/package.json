@@ -3,6 +3,10 @@
 	"private": true,
 	"version": "0.1.5",
 	"type": "module",
+	"imports": {
+		"#lib": "./src/lib/index.js",
+		"#lib/*": "./src/lib/*"
+	},
 	"scripts": {
 		"dev": "vite dev",
 		"build": "vite build",
@@ -11,7 +15,7 @@
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-static": "^4.0.1",
-		"@sveltejs/kit": "^2.20.0",
+		"@sveltejs/kit": "^3.5.2",
 		"@sveltejs/vite-plugin-svelte": "^7.3.3",
 		"svelte": "^5.60.2",
 		"svelte-check": "^4.1.0",

@@ -2,7 +2,6 @@
 	"files": {
 		"includes": [
 			"docs/src/**",
-			"docs/svelte.config.js",
 			"docs/vite.config.js",
 			"docs/package.json",
 			"biome.json",
