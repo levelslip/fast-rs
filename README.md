@@ -5,7 +5,7 @@
 [![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-2dd4bf)](https://levelslip.github.io/fast-rs/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A lightweight Rust CLI that measures download speed, upload speed, and latency against Fast.com servers. It ships as a compact native executable without external runtime dependencies, powered by `ureq` and Rustls. See the [project site](https://levelslip.github.io/fast-rs/) for an interactive CLI overview and quick installer.
+A lightweight Rust CLI that measures download speed, upload speed, and latency against Fast.com servers. It ships as a compact standalone executable: TLS uses the operating system on macOS and Windows, and Rustls with bundled roots on Linux. The macOS ARM64 release-profile build measures 858 KB. See the [project site](https://levelslip.github.io/fast-rs/) for an interactive CLI overview and quick installer.
 
 ## Installation
 
@@ -142,7 +142,7 @@ the project index with `xerj search --prefix fast-rs "your query"`.
 - `src/lib.rs` & `src/error.rs`: Crate root exports and structured `Error` / `Result` types.
 - `src/main.rs` & `src/cli.rs`: Binary entry point and `lexopt` CLI option parsing.
 - `src/discovery.rs`: Fast.com script/token extraction and target discovery.
-- `src/http_client.rs`: `ureq`/Rustls client configuration, bounded streaming download, and on-the-fly upload payload reader.
+- `src/http_client.rs`: `ureq` TLS configuration by target, bounded streaming download, and on-the-fly upload payload reader.
 - `src/engine/`: Adaptive worker ramping, rolling throughput/CV stability (`stats.rs`), and latency/transfer orchestration (`mod.rs`).
 - `src/output.rs`: Live ANSI terminal progress display, JSON report, and summary formatting.
 - `src/updater/`: Versioned 24h background update check (`mod.rs`) and on-demand official installer execution (`install.rs`).

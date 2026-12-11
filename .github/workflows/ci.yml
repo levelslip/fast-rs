@@ -19,7 +19,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - id: changes
@@ -83,6 +83,12 @@ jobs:
           SIZE=$(wc -c < target/release/fast-rs | tr -d '[:space:]')
           echo "Release binary size: ${SIZE} bytes"
           test "$SIZE" -lt 3000000
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            test "$SIZE" -lt 1000000
+          fi
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            test "$SIZE" -lt 2000000
+          fi
       - name: Check release binary size (Windows)
         if: steps.changes.outputs.code == 'true' && runner.os == 'Windows'
         shell: pwsh
@@ -90,7 +96,7 @@ jobs:
           mise run build-release
           $size = (Get-Item target/release/fast-rs.exe).Length
           Write-Host "Release binary size: $size bytes"
-          if ($size -ge 3000000) { throw "Release binary too large: $size bytes" }
+          if ($size -ge 1000000) { throw "Release binary must stay below 1 MB: $size bytes" }
       - name: Validate cargo-dist config
         if: steps.changes.outputs.code == 'true' && runner.os == 'Linux'
         shell: bash

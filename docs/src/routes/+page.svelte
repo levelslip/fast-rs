@@ -89,7 +89,7 @@ function switchMode(next) {
 	<title>fast-rs — Fast.com CLI Speed Test in Rust</title>
 	<meta
 		name="description"
-		content="Zero-bloat ~1.34 MB Rust CLI for Fast.com download, upload, and idle/loaded latency benchmarks. Prebuilt binaries for macOS, Linux, and Windows."
+		content="Compact Rust CLI for Fast.com download, upload, and idle/loaded latency benchmarks. Prebuilt binaries for macOS, Linux, and Windows."
 	/>
 	<meta name="robots" content="index, follow" />
 	<link rel="canonical" href="https://levelslip.github.io/fast-rs/" />
@@ -98,7 +98,7 @@ function switchMode(next) {
 	<meta property="og:title" content="fast-rs — Fast.com Terminal Speed Test in Rust" />
 	<meta
 		property="og:description"
-		content="Single ~1.34 MB static Rust executable for Fast.com speed and latency measurements with live ANSI sparklines and JSON output."
+		content="Compact standalone Rust executable for Fast.com speed and latency measurements with live ANSI sparklines and JSON output."
 	/>
 	<meta property="og:url" content="https://levelslip.github.io/fast-rs/" />
 	<meta property="og:image" content="https://levelslip.github.io/fast-rs/og-card.png" />
@@ -109,7 +109,7 @@ function switchMode(next) {
 	<meta name="twitter:title" content="fast-rs — Fast.com CLI Speed Test in Rust" />
 	<meta
 		name="twitter:description"
-		content="Zero-bloat ~1.34 MB static Rust executable for Fast.com speed and latency tests."
+		content="Compact standalone Rust executable for Fast.com speed and latency tests."
 	/>
 	<meta name="twitter:image" content="https://levelslip.github.io/fast-rs/og-card.png" />
 
@@ -144,8 +144,8 @@ function switchMode(next) {
 		<section class="hero">
 			<h1>Fast.com speed tests from your terminal.</h1>
 			<p class="lead">
-				A single ~1.34 MB static Rust executable built on <code>ureq</code> and <code>rustls</code>—measuring
-				download, upload, and idle or loaded latency with zero runtime dependencies.
+				A compact standalone Rust executable using OS TLS on macOS and Windows and Rustls on Linux—measuring
+				download, upload, and idle or loaded latency without additional runtime dependencies.
 			</p>
 
 			<div class="install">
@@ -233,8 +233,8 @@ Servers   Singapore, SG · Jakarta, ID</span>
 
 		<section class="highlights" aria-label="Highlights">
 			<div>
-				<h2>~1.34 MB binary</h2>
-				<p>LTO-stripped native executable using Rustls. No Node, Python, or Chromium.</p>
+				<h2>858 KB on macOS ARM64</h2>
+				<p>Measured release-profile executable: 858,416 bytes. Linux keeps the standalone Rustls build.</p>
 			</div>
 			<div>
 				<h2>Idle &amp; loaded latency</h2>
