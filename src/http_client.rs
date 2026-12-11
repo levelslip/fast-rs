@@ -10,6 +10,14 @@ const FLUSH_BYTES: u64 = 256 * 1024;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(50);
 pub const BUFFER_SIZE: usize = 128 * 1024;
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[allow(deprecated)]
+fn install_rustls_crypto_provider() {
+    // Ring keeps the Linux binary within the size budget; it does not support
+    // post-quantum algorithms.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 fn tls_config() -> TlsConfig {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let config = TlsConfig::builder()
@@ -18,10 +26,13 @@ fn tls_config() -> TlsConfig {
         .build();
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let config = TlsConfig::builder()
-        .provider(TlsProvider::Rustls)
-        .root_certs(RootCerts::WebPki)
-        .build();
+    let config = {
+        install_rustls_crypto_provider();
+        TlsConfig::builder()
+            .provider(TlsProvider::Rustls)
+            .root_certs(RootCerts::WebPki)
+            .build()
+    };
 
     config
 }
