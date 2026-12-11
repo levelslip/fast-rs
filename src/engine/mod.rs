@@ -1,6 +1,6 @@
 mod stats;
 
-pub use stats::{Direction, INITIAL, MIN_TIME, Phase, Progress};
+pub use stats::{Direction, INITIAL, MIN_TIME, Phase, Progress, StopReason};
 
 use crate::cli::Options;
 use crate::discovery::Target;
@@ -205,7 +205,7 @@ pub fn measure(
     let mut next_sample = start + TICK;
     let mut next_ramp = RAMP_STEP;
     let mut rate = 0.;
-    let (total, end) = loop {
+    let (total, end, stop_reason) = loop {
         thread::sleep(FRAME.min(state.deadline.saturating_duration_since(Instant::now())));
         let now = Instant::now().min(state.deadline);
         let elapsed = now - start;
@@ -234,11 +234,17 @@ pub fn measure(
         if elapsed >= RAMP {
             steady.get_or_insert((total, now));
         }
-        if now >= state.deadline
-            || samples.stable(direction, elapsed)
-            || summary.finished == spawned
-        {
-            break (total, now);
+        let stop_reason = if now >= state.deadline {
+            Some(StopReason::DurationLimit)
+        } else if samples.stable(direction, elapsed) {
+            Some(StopReason::Stable)
+        } else if summary.finished == spawned {
+            Some(StopReason::WorkersExited)
+        } else {
+            None
+        };
+        if let Some(stop_reason) = stop_reason {
+            break (total, now, stop_reason);
         }
         if elapsed < RAMP && elapsed >= next_ramp {
             next_ramp += RAMP_STEP;
@@ -292,6 +298,9 @@ pub fn measure(
         mbps: speed,
         bytes: total,
         loaded_ms,
+        elapsed: end.duration_since(start),
+        workers_spawned: spawned,
+        stop_reason,
     })
 }
 

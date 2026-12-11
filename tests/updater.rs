@@ -124,6 +124,14 @@ fn windows_replace_flow_installs_and_rolls_back_on_failure() {
     assert!(matches!(err, Error::Update(_)));
     assert_eq!(fs::read(&exe).unwrap(), b"new-v2");
 
+    let partial_err = run_windows_replace_flow(&exe, || {
+        fs::write(&exe, b"partial-v3")?;
+        Err(Error::Update("installer failed after writing".into()))
+    })
+    .unwrap_err();
+    assert!(matches!(partial_err, Error::Update(_)));
+    assert_eq!(fs::read(&exe).unwrap(), b"new-v2");
+
     let missing_err = run_windows_replace_flow(&exe, || Ok(())).unwrap_err();
     assert!(matches!(missing_err, Error::Update(_)));
     assert_eq!(fs::read(&exe).unwrap(), b"new-v2");

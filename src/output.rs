@@ -1,7 +1,7 @@
-use crate::Result;
 use crate::cli::Options;
 use crate::discovery::{Client, Discovery, Location};
 use crate::engine::{Direction, Phase, Progress};
+use crate::{Error, Result};
 use serde::Serialize;
 use std::io::{self, IsTerminal, Write};
 
@@ -223,12 +223,85 @@ pub fn write_phase(direction: Direction, phase: &Phase, mut out: impl Write) -> 
     Ok(())
 }
 
-#[derive(Serialize)]
-pub struct Report<'a> {
-    pub client: &'a Client,
+#[derive(Clone, Serialize)]
+pub struct PhaseReport {
+    pub mbps: f64,
+    pub bytes: u64,
+    pub loaded_latency_ms: f64,
+    pub elapsed_seconds: f64,
+    pub workers_spawned: usize,
+    pub stop_reason: &'static str,
+}
+
+impl From<&Phase> for PhaseReport {
+    fn from(phase: &Phase) -> Self {
+        Self {
+            mbps: phase.mbps,
+            bytes: phase.bytes,
+            loaded_latency_ms: phase.loaded_ms,
+            elapsed_seconds: phase.elapsed.as_secs_f64(),
+            workers_spawned: phase.workers_spawned,
+            stop_reason: phase.stop_reason.as_str(),
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub struct RunReport {
+    pub measured_at_unix_ms: u128,
+    pub client: Client,
+    pub servers: Vec<String>,
+    pub selected_server: Option<String>,
+    pub unloaded_latency_ms: f64,
+    pub download: PhaseReport,
+    pub upload: Option<PhaseReport>,
+}
+
+impl RunReport {
+    pub fn new(
+        data: &Discovery,
+        measured_at_unix_ms: u128,
+        selected_target: usize,
+        unloaded_ms: f64,
+        download: Phase,
+        upload: Option<Phase>,
+    ) -> Self {
+        Self {
+            measured_at_unix_ms,
+            client: data.client.clone(),
+            servers: servers(data),
+            selected_server: data
+                .targets
+                .get(selected_target)
+                .and_then(|target| target.location.as_ref())
+                .map(Location::label)
+                .filter(|label| !label.is_empty()),
+            unloaded_latency_ms: unloaded_ms,
+            download: PhaseReport::from(&download),
+            upload: upload.as_ref().map(PhaseReport::from),
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub struct Report {
+    pub schema_version: u8,
+    pub app_version: &'static str,
+    pub measured_at_unix_ms: u128,
+    pub runs_requested: usize,
+    pub runs_completed: usize,
+    pub runs_failed: usize,
+    pub failed_run_numbers: Vec<usize>,
+    pub runs: Vec<RunReport>,
+    // These aggregate fields keep the original single-run JSON keys intact.
+    pub client: Client,
     pub servers: Vec<String>,
     pub download_mbps: f64,
+    pub download_mbps_min: f64,
+    pub download_mbps_max: f64,
     pub upload_mbps: Option<f64>,
+    pub upload_mbps_min: Option<f64>,
+    pub upload_mbps_max: Option<f64>,
     pub unloaded_latency_ms: f64,
     pub loaded_latency_ms: f64,
     pub upload_loaded_latency_ms: Option<f64>,
@@ -236,24 +309,148 @@ pub struct Report<'a> {
     pub upload_bytes: Option<u64>,
 }
 
-impl<'a> Report<'a> {
-    pub fn new(data: &'a Discovery, unloaded_ms: f64, down: Phase, up: Option<Phase>) -> Self {
+fn median(values: &mut [f64]) -> f64 {
+    values.sort_unstable_by(f64::total_cmp);
+    let mid = values.len() / 2;
+    if values.len().is_multiple_of(2) {
+        (values[mid - 1] + values[mid]) / 2.0
+    } else {
+        values[mid]
+    }
+}
+
+fn median_bytes(values: &mut [u64]) -> u64 {
+    values.sort_unstable();
+    let mid = values.len() / 2;
+    if values.len().is_multiple_of(2) {
+        values[mid - 1] + (values[mid] - values[mid - 1]) / 2
+    } else {
+        values[mid]
+    }
+}
+
+impl Report {
+    pub fn try_new(
+        measured_at_unix_ms: u128,
+        runs_requested: usize,
+        runs: Vec<RunReport>,
+        failures: Vec<(usize, String)>,
+    ) -> Result<Self> {
+        if runs.is_empty() {
+            return Err(Error::Measurement(format!(
+                "all {runs_requested} measurement run(s) failed: {}",
+                failures
+                    .last()
+                    .map(|(_, message)| message.as_str())
+                    .unwrap_or("unknown error")
+            )));
+        }
+        Ok(Self::from_runs(
+            measured_at_unix_ms,
+            runs_requested,
+            runs,
+            failures,
+        ))
+    }
+
+    fn from_runs(
+        measured_at_unix_ms: u128,
+        runs_requested: usize,
+        runs: Vec<RunReport>,
+        failures: Vec<(usize, String)>,
+    ) -> Self {
+        let runs_failed = failures.len();
+        let failed_run_numbers: Vec<_> = failures.into_iter().map(|(number, _)| number).collect();
+        let mut download_rates: Vec<_> = runs.iter().map(|run| run.download.mbps).collect();
+        let download_mbps_min = download_rates.iter().copied().fold(f64::INFINITY, f64::min);
+        let download_mbps_max = download_rates
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
+        let download_mbps = median(&mut download_rates);
+        let mut download_bytes: Vec<_> = runs.iter().map(|run| run.download.bytes).collect();
+        let download_bytes = median_bytes(&mut download_bytes);
+        let mut idle_latencies: Vec<_> = runs.iter().map(|run| run.unloaded_latency_ms).collect();
+        let unloaded_latency_ms = median(&mut idle_latencies);
+        let mut loaded_latencies: Vec<_> = runs
+            .iter()
+            .map(|run| run.download.loaded_latency_ms)
+            .collect();
+        let loaded_latency_ms = median(&mut loaded_latencies);
+
+        let mut servers = Vec::new();
+        for server in runs.iter().flat_map(|run| run.servers.iter()) {
+            if !servers.contains(server) {
+                servers.push(server.clone());
+            }
+        }
+        let client = runs[0].client.clone();
+        let mut upload_rates: Vec<_> = runs
+            .iter()
+            .filter_map(|run| run.upload.as_ref().map(|p| p.mbps))
+            .collect();
+        let (upload_mbps, upload_mbps_min, upload_mbps_max) = if upload_rates.is_empty() {
+            (None, None, None)
+        } else {
+            let min = upload_rates.iter().copied().fold(f64::INFINITY, f64::min);
+            let max = upload_rates
+                .iter()
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max);
+            (Some(median(&mut upload_rates)), Some(min), Some(max))
+        };
+        let upload_loaded_latency_ms = {
+            let mut values: Vec<_> = runs
+                .iter()
+                .filter_map(|run| run.upload.as_ref().map(|p| p.loaded_latency_ms))
+                .collect();
+            (!values.is_empty()).then(|| median(&mut values))
+        };
+        let upload_bytes = {
+            let mut values: Vec<_> = runs
+                .iter()
+                .filter_map(|run| run.upload.as_ref().map(|p| p.bytes))
+                .collect();
+            (!values.is_empty()).then(|| median_bytes(&mut values))
+        };
+
         Self {
-            client: &data.client,
-            servers: servers(data),
-            download_mbps: down.mbps,
-            download_bytes: down.bytes,
-            unloaded_latency_ms: unloaded_ms,
-            loaded_latency_ms: down.loaded_ms,
-            upload_mbps: up.as_ref().map(|p| p.mbps),
-            upload_bytes: up.as_ref().map(|p| p.bytes),
-            upload_loaded_latency_ms: up.map(|p| p.loaded_ms),
+            schema_version: 1,
+            app_version: env!("CARGO_PKG_VERSION"),
+            measured_at_unix_ms,
+            runs_requested,
+            runs_completed: runs.len(),
+            runs_failed,
+            failed_run_numbers,
+            runs,
+            client,
+            servers,
+            download_mbps,
+            download_mbps_min,
+            download_mbps_max,
+            upload_mbps,
+            upload_mbps_min,
+            upload_mbps_max,
+            unloaded_latency_ms,
+            loaded_latency_ms,
+            upload_loaded_latency_ms,
+            download_bytes,
+            upload_bytes,
         }
     }
 
     pub fn write(&self, options: &Options, mut out: impl Write) -> Result<()> {
         if options.json {
-            serde_json::to_writer(&mut out, self)?;
+            if options.redact_ip {
+                let mut redacted = self.clone();
+                redacted.client.ip = None;
+                for run in &mut redacted.runs {
+                    run.client.ip = None;
+                }
+                serde_json::to_writer(&mut out, &redacted)?;
+            } else {
+                serde_json::to_writer(&mut out, self)?;
+            }
             writeln!(out)?;
         } else if options.quiet {
             write!(
@@ -264,9 +461,24 @@ impl<'a> Report<'a> {
             if let (Some(up), Some(ms)) = (self.upload_mbps, self.upload_loaded_latency_ms) {
                 write!(out, " | Upload {up:.2} Mbps | Upload loaded {ms:.1} ms")?;
             }
+            if self.runs_requested > 1 {
+                write!(
+                    out,
+                    " | Runs {}/{}",
+                    self.runs_completed, self.runs_requested
+                )?;
+                write!(
+                    out,
+                    " | Download range {:.2}–{:.2} Mbps",
+                    self.download_mbps_min, self.download_mbps_max
+                )?;
+                if self.runs_failed > 0 {
+                    write!(out, " | Failed {}", self.runs_failed)?;
+                }
+            }
             writeln!(out)?;
         } else {
-            write_discovery_rows(self.client, &self.servers, &mut out)?;
+            write_discovery_rows(&self.client, &self.servers, &mut out)?;
             write_idle_row(self.unloaded_latency_ms, &mut out)?;
             write_phase_row(
                 Direction::Download,
@@ -282,6 +494,34 @@ impl<'a> Report<'a> {
             ) {
                 write_phase_row(Direction::Upload, up, ms, bytes, &mut out)?;
             }
+            if self.runs_requested > 1 {
+                self.write_repeat_summary(&mut out)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn write_repeat_summary(&self, mut out: impl Write) -> Result<()> {
+        writeln!(
+            out,
+            "Runs      {}/{} successful",
+            self.runs_completed, self.runs_requested
+        )?;
+        writeln!(
+            out,
+            "Download  median {:.2} Mbps · range {:.2}–{:.2} Mbps",
+            self.download_mbps, self.download_mbps_min, self.download_mbps_max
+        )?;
+        if let (Some(median), Some(min), Some(max)) =
+            (self.upload_mbps, self.upload_mbps_min, self.upload_mbps_max)
+        {
+            writeln!(
+                out,
+                "Upload    median {median:.2} Mbps · range {min:.2}–{max:.2} Mbps"
+            )?;
+        }
+        if self.runs_failed > 0 {
+            writeln!(out, "Failed    {} run(s)", self.runs_failed)?;
         }
         Ok(())
     }
@@ -298,6 +538,9 @@ mod tests {
             mbps: 10.0,
             bytes: 100,
             loaded_ms: 4.0,
+            elapsed: std::time::Duration::from_secs(6),
+            workers_spawned: 2,
+            stop_reason: crate::engine::StopReason::Stable,
         };
         let mut opts = Options::default();
         let render = |report: &Report, opts: &Options| {
@@ -305,7 +548,8 @@ mod tests {
             report.write(opts, &mut bytes).unwrap();
             String::from_utf8(bytes).unwrap()
         };
-        let report = Report::new(&data, 2.0, phase(), Some(phase()));
+        let run = || RunReport::new(&data, 1, 0, 2.0, phase(), Some(phase()));
+        let report = Report::try_new(1, 1, vec![run()], vec![]).unwrap();
         assert_eq!(report.servers, ["Lab, ID"]);
         let text = render(&report, &opts);
         assert!(text.contains("Test ISP") && text.contains("Upload"));
@@ -323,11 +567,113 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&render(&report, &opts)).unwrap();
         assert_eq!(json["upload_bytes"], 100);
         assert_eq!(json["loaded_latency_ms"], 4.);
-        let download_only = Report::new(&data, 2.0, phase(), None);
+        let download_only = Report::try_new(
+            1,
+            1,
+            vec![RunReport::new(&data, 1, 0, 2.0, phase(), None)],
+            vec![],
+        )
+        .unwrap();
         let json: serde_json::Value = serde_json::from_str(&render(&download_only, &opts)).unwrap();
         for key in ["upload_mbps", "upload_loaded_latency_ms", "upload_bytes"] {
             assert!(json[key].is_null());
         }
+        assert_eq!(json["schema_version"], 1);
+        assert_eq!(json["app_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(json["runs"][0]["download"]["elapsed_seconds"], 6.0);
+        assert_eq!(json["runs"][0]["download"]["stop_reason"], "stable");
+    }
+
+    #[test]
+    fn repeated_report_uses_median_and_keeps_range_and_failures() {
+        let data: Discovery = serde_json::from_str(
+            r#"{"client":{"ip":"203.0.113.10"},"targets":[{"url":"https://a.test/speedtest","location":{"city":"Lab","country":"ID"}}]}"#,
+        )
+        .unwrap();
+        let make_phase = |mbps| Phase {
+            mbps,
+            bytes: (mbps * 10.0) as u64,
+            loaded_ms: mbps / 2.0,
+            elapsed: std::time::Duration::from_secs(6),
+            workers_spawned: 4,
+            stop_reason: crate::engine::StopReason::DurationLimit,
+        };
+        let runs = [10.0, 100.0, 20.0]
+            .into_iter()
+            .map(|rate| {
+                RunReport::new(
+                    &data,
+                    100,
+                    0,
+                    3.0,
+                    make_phase(rate),
+                    Some(make_phase(rate * 2.0)),
+                )
+            })
+            .collect();
+        let report =
+            Report::try_new(100, 4, runs, vec![(4, "network unavailable".into())]).unwrap();
+        assert_eq!(report.download_mbps, 20.0);
+        assert_eq!(
+            (report.download_mbps_min, report.download_mbps_max),
+            (10.0, 100.0)
+        );
+        assert_eq!(report.runs_completed, 3);
+        assert_eq!(report.runs_failed, 1);
+        assert_eq!(report.failed_run_numbers, [4]);
+        assert_eq!(report.upload_mbps, Some(40.0));
+    }
+
+    #[test]
+    fn all_failed_runs_return_an_error_instead_of_an_empty_summary() {
+        let error = match Report::try_new(
+            100,
+            2,
+            vec![],
+            vec![(1, "network unavailable".into()), (2, "offline".into())],
+        ) {
+            Ok(_) => panic!("empty summary unexpectedly accepted"),
+            Err(error) => error,
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("all 2 measurement run(s) failed")
+        );
+        assert!(error.to_string().contains("offline"));
+    }
+
+    #[test]
+    fn redact_ip_clears_top_level_and_per_run_json_metadata() {
+        let data: Discovery = serde_json::from_str(
+            r#"{"client":{"ip":"203.0.113.10"},"targets":[{"url":"https://a.test/speedtest"}]}"#,
+        )
+        .unwrap();
+        let phase = Phase {
+            mbps: 10.0,
+            bytes: 100,
+            loaded_ms: 4.0,
+            elapsed: std::time::Duration::from_secs(6),
+            workers_spawned: 2,
+            stop_reason: crate::engine::StopReason::Stable,
+        };
+        let report = Report::try_new(
+            1,
+            1,
+            vec![RunReport::new(&data, 1, 0, 2.0, phase, None)],
+            vec![],
+        )
+        .unwrap();
+        let options = Options {
+            json: true,
+            redact_ip: true,
+            ..Options::default()
+        };
+        let mut output = Vec::new();
+        report.write(&options, &mut output).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert!(json["client"]["ip"].is_null());
+        assert!(json["runs"][0]["client"]["ip"].is_null());
     }
 
     #[test]

@@ -45,6 +45,26 @@ pub struct Phase {
     pub mbps: f64,
     pub bytes: u64,
     pub loaded_ms: f64,
+    pub elapsed: Duration,
+    pub workers_spawned: usize,
+    pub stop_reason: StopReason,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    Stable,
+    DurationLimit,
+    WorkersExited,
+}
+
+impl StopReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::DurationLimit => "duration_limit",
+            Self::WorkersExited => "workers_exited",
+        }
+    }
 }
 
 pub struct Progress {

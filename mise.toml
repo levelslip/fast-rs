@@ -1,6 +1,9 @@
 [tools]
 rust = { version = "1.100.1", components = "rustfmt,clippy" }
 
+[env]
+XERJ_URL = "http://localhost:9200"
+
 [tasks.dev]
 run = "cargo run --locked --"
 
@@ -23,3 +26,7 @@ run = "wc -c < target/release/fast-rs"
 [tasks.smoke]
 depends = ["build-release"]
 run = "target/release/fast-rs --upload --json --duration 7"
+
+[tasks.xerj-index]
+description = "Index this repository in the local XERJ node"
+run = "xerj autoindex . --prefix fast-rs"

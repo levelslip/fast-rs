@@ -1,0 +1,13 @@
+{
+  "client": {
+    "ip": "203.0.113.7",
+    "isp": "Example ISP",
+    "location": { "city": "Lab", "country": "ID" }
+  },
+  "targets": [
+    {
+      "url": "https://speed.example.test/speedtest?sig=fixture",
+      "location": { "city": "Lab", "country": "ID" }
+    }
+  ]
+}

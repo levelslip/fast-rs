@@ -35,6 +35,7 @@ name = "fast-rs"
 version = "0.1.6"
 dependencies = [
  "lexopt",
+ "ring",
  "serde",
  "serde_json",
  "ureq",
