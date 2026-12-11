@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8](https://github.com/levelslip/fast-rs/compare/v0.1.7...v0.1.8) - 2026-12-11
+
+### Other
+
+- *(deps)* bump ureq from 3.5.2 to 3.6.0 ([#26](https://github.com/levelslip/fast-rs/pull/26))
+- *(deps-dev)* bump @sveltejs/kit from 2.70.4 to 3.5.2 in /docs ([#23](https://github.com/levelslip/fast-rs/pull/23))
+- *(deps-dev)* bump @sveltejs/vite-plugin-svelte in /docs ([#29](https://github.com/levelslip/fast-rs/pull/29))
+- *(deps)* bump actions/configure-pages from 5 to 6 ([#24](https://github.com/levelslip/fast-rs/pull/24))
+- *(deps)* bump serde_json from 1.0.154 to 1.0.157 ([#25](https://github.com/levelslip/fast-rs/pull/25))
+- *(deps-dev)* bump vite from 6.4.6 to 8.4.2 in /docs ([#28](https://github.com/levelslip/fast-rs/pull/28))
+- *(deps-dev)* bump @sveltejs/adapter-static in /docs ([#27](https://github.com/levelslip/fast-rs/pull/27))
+- *(deps)* bump actions/deploy-pages from 4 to 5 ([#21](https://github.com/levelslip/fast-rs/pull/21))
+- *(deps)* bump actions/upload-pages-artifact from 3 to 5 ([#20](https://github.com/levelslip/fast-rs/pull/20))
+- *(deps)* bump actions/checkout from 4 to 7 ([#22](https://github.com/levelslip/fast-rs/pull/22))
+- reduce macOS and Windows binary size ([#31](https://github.com/levelslip/fast-rs/pull/31))
+- *(deps-dev)* bump svelte from 5.60.0 to 5.60.2 in /docs ([#30](https://github.com/levelslip/fast-rs/pull/30))
+
 ## [0.1.7](https://github.com/levelslip/fast-rs/compare/v0.1.6...v0.1.7) - 2026-12-11
 
 ### Added
