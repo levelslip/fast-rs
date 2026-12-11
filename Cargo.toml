@@ -14,6 +14,11 @@ lexopt = "0.3"
 ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(not(any(target_os = "macos", target_os = "windows")))'.dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [profile.release]

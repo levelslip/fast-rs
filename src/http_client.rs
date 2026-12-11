@@ -2,6 +2,7 @@ use crate::{Error, Result};
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use ureq::{Agent, Body, RequestBuilder, SendBody, http::Response};
 
 const STALL_TIMEOUT: Duration = Duration::from_secs(4);
@@ -9,8 +10,25 @@ const FLUSH_BYTES: u64 = 256 * 1024;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(50);
 pub const BUFFER_SIZE: usize = 128 * 1024;
 
+fn tls_config() -> TlsConfig {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let config = TlsConfig::builder()
+        .provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let config = TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        .root_certs(RootCerts::WebPki)
+        .build();
+
+    config
+}
+
 pub fn agent(connections: usize) -> Agent {
     Agent::config_builder()
+        .tls_config(tls_config())
         .timeout_global(Some(Duration::from_secs(10)))
         .max_idle_connections(connections + 2)
         .max_idle_connections_per_host(connections + 1)
