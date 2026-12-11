@@ -22,7 +22,7 @@ impl Location {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Client {
     pub ip: Option<String>,
     pub isp: Option<String>,
@@ -163,7 +163,9 @@ fn token(js: &str) -> Result<&str> {
 }
 
 fn parse_targets(body: &str, https: bool) -> Result<Discovery> {
-    let mut data: Discovery = serde_json::from_str(body)?;
+    let mut data: Discovery = serde_json::from_str(body).map_err(|e| {
+        Error::Discovery(format!("Fast.com target response was not recognized: {e}"))
+    })?;
     data.targets.retain(|target| {
         target.url.parse::<Uri>().is_ok_and(|uri| {
             uri.scheme_str() == Some(if https { "https" } else { "http" })
@@ -246,6 +248,38 @@ mod tests {
             assert_eq!(token(source).unwrap(), "ab+=/cd");
         }
         assert!(token("mytoken:'abc',token:''").is_err());
+    }
+
+    #[test]
+    fn parses_discovery_regression_fixtures() {
+        let html = include_str!("../tests/fixtures/fast-com/home.html");
+        let js = include_str!("../tests/fixtures/fast-com/app.js");
+        let targets = include_str!("../tests/fixtures/fast-com/targets.json");
+        assert_eq!(
+            app_script(html, SITE).unwrap(),
+            "https://fast.com/js/app-fixture-01.js"
+        );
+        assert_eq!(token(js).unwrap(), "fixture-token_123");
+        let data = parse_targets(targets, true).unwrap();
+        assert_eq!(data.targets.len(), 1);
+        assert_eq!(data.client.ip.as_deref(), Some("203.0.113.7"));
+        assert_eq!(
+            data.targets[0].location.as_ref().unwrap().label(),
+            "Lab, ID"
+        );
+    }
+
+    #[test]
+    fn reports_unrecognized_target_response_with_context() {
+        let error = match parse_targets("not json", true) {
+            Ok(_) => panic!("invalid response unexpectedly parsed"),
+            Err(error) => error,
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("Fast.com target response was not recognized")
+        );
     }
 
     #[test]

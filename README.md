@@ -5,7 +5,7 @@
 [![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-2dd4bf)](https://levelslip.github.io/fast-rs/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A lightweight Rust CLI that measures download speed, upload speed, and latency against Fast.com servers. It ships as a compact single native executable (~1.34 MB binary) with no external runtime dependencies, powered by `ureq` and Rustls. See the [project site](https://levelslip.github.io/fast-rs/) for an interactive CLI overview and quick installer.
+A lightweight Rust CLI that measures download speed, upload speed, and latency against Fast.com servers. It ships as a compact native executable without external runtime dependencies, powered by `ureq` and Rustls. See the [project site](https://levelslip.github.io/fast-rs/) for an interactive CLI overview and quick installer.
 
 ## Installation
 
@@ -43,7 +43,7 @@ Update immediately to the latest release without running a speed test:
 fast-rs --update
 ```
 
-When you confirm the prompt or run `--update`, `fast-rs` downloads and runs the official release installer for your platform without changing your `PATH`. You can also update anytime by re-running the installation command above.
+When you confirm the prompt or run `--update`, `fast-rs` reads the selected release's installer digest from GitHub's release API and checks the downloaded bytes before running the script. This detects transfer or asset mismatches, but is not a signed provenance statement. The temporary script is created exclusively with user-only permissions on Unix and removed when the update finishes. The installer does not change your `PATH`. You can also update anytime by re-running the installation command above.
 
 ## Usage
 
@@ -75,7 +75,7 @@ Upload    42.10 Mbps   loaded 28.4 ms   31.8 MB
 Measure both download and upload with a 7-second phase limit as JSON:
 
 ```sh
-fast-rs --upload --duration 7 --json
+fast-rs --upload --duration 7 --runs 3 --json --redact-ip
 ```
 
 Print a single-line summary without live animation:
@@ -91,10 +91,12 @@ fast-rs --upload --quiet
 | `-u, --upload` | Measure upload speed and loaded latency after the download test. |
 | `-d, --duration N` | Maximum seconds per transfer phase. Accepts 5–30 and defaults to 15. |
 | `-c, --connections N` | Maximum parallel transfer workers. Accepts 1–32 and defaults to 8. Latency probes use an additional connection. |
+| `-r, --runs N` | Complete measurements to aggregate. Accepts 1–5 and defaults to 1. Repeated runs report the median and range. |
 | `--url-count N` | Number of targets to request from the API. Accepts 1–32 and defaults to 5. |
 | `--no-https` | Request HTTP transfer targets. Server discovery uses HTTPS. |
 | `-j, --json` | Write one JSON object to standard output. |
 | `-q, --quiet` | Print a one-line summary. Combining this option with `--json` produces JSON. |
+| `--redact-ip` | Set `client.ip` to `null` in JSON output. |
 | `--update` | Check for updates and install the latest release. |
 | `--no-update-check` | Skip the automatic update check after an interactive test. |
 | `-h, --help`, `-V, --version` | Show help or print the version. |
@@ -107,6 +109,7 @@ Live progress appears on standard error when both standard output and standard e
 - **Latency.** `unloaded_latency_ms` is the 10th percentile of the time to receive probe response headers while idle. `loaded_latency_ms` and `upload_loaded_latency_ms` are the 75th percentiles during download and upload. All three use the same probe target. Network variation can produce a lower loaded reading than the idle reading.
 - **Data transferred.** `download_bytes` counts payload bytes read throughout the phase, including the ramp. `upload_bytes` counts payloads acknowledged by the server during the phase. An upload still in flight at the end can consume additional bandwidth.
 - **Client and servers.** `client` contains metadata reported by Fast.com, including the public IP address. `servers` lists the locations of the targets returned by the API. Upload fields are `null` when the upload test is skipped.
+- **JSON metadata.** Reports include a schema version, application version, Unix-millisecond timestamp, and per-run details for the selected probe server, elapsed phase time, workers started, and stop reason. With multiple runs, the existing result fields contain medians, with rate ranges and failed run numbers alongside them. Use `--redact-ip` before sharing JSON publicly.
 
 The test uses your internet connection. Total runtime includes server discovery, idle probes, and connection cleanup. Results can differ from a browser test because of timing, server selection, and how transfers are scheduled.
 
@@ -121,6 +124,9 @@ mise run build-release
 ./target/release/fast-rs
 ```
 
+Index this repository for local XERJ code search with `mise run xerj-index`. Search
+the project index with `xerj search --prefix fast-rs "your query"`.
+
 | Task | What it does |
 | --- | --- |
 | `mise run dev -- --help` | Build the debug executable and display CLI help. |
@@ -129,6 +135,7 @@ mise run build-release
 | `mise run test` | Run the offline tests. |
 | `mise run size` | Build the release executable and print its size in bytes. |
 | `mise run smoke` | Run a live download and upload test with JSON output and a seven-second limit per phase. |
+| `mise run xerj-index` | Index repository files in the local XERJ node under the `fast-rs` prefix. |
 
 ### Architecture
 
