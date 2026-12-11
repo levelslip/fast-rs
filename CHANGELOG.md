@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.7](https://github.com/levelslip/fast-rs/compare/v0.1.6...v0.1.7) - 2026-12-11
+
+### Added
+
+- improve reports and updater safety ([#18](https://github.com/levelslip/fast-rs/pull/18))
+
 ## [0.1.6](https://github.com/levelslip/fast-rs/compare/v0.1.5...v0.1.6) - 2026-12-03
 
 ### Added
